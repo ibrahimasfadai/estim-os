@@ -6,14 +6,12 @@ A count taken from a drawing that the tender calls a guide is a guide count, and
 Driven through build() on an invented tender: D1 is a description that says the drawings are a guide, D2 page 1 a
 drawing with the labels LB three times and SK once, and D2 page 2 a duplicate of page 1."""
 import json
-import sys
-from pathlib import Path
 
 import pytest
+from reader import built as build
+from reader import source
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pipeline.check import (
-    build,
     code_count,
     count_flags,
     count_table,
@@ -24,7 +22,8 @@ from pipeline.check import (
 from pipeline.run import result
 
 DRAWING = ["Plan 1", "LB", "LB", "LB", "SK"]
-TEXT = ["Laddboxar 3 st", "Uttag i garage", "En laddbox per parkeringsplats", "Ritningarna är vägledande"]
+TEXT = ["Laddboxar 3 st", "Uttag i garage", "En laddbox per parkeringsplats", "Ritningarna är vägledande", "Uttag 5 st",
+        "Jordtag 2 st"]
 LINES = {"D1": [[[10, 10 + 3 * i, 70, 2, t] for i, t in enumerate(TEXT)]],
          "D2": [[[10, 10 + 3 * i, 20, 2, t] for i, t in enumerate(DRAWING)]] * 2}
 INTAKE = {"files": [
@@ -35,7 +34,7 @@ LABELS = {"D2": {"1": {"LB": [[10, 13], [10, 16], [10, 19]], "SK": [[10, 22]]}, 
 
 
 def ref(d, p, q):
-    return {"d": d, "p": p, "q": q}
+    return source(LINES, d, p, q)
 
 
 TALLIES = [
@@ -58,10 +57,12 @@ def post(nr, q, lvl, qty=None):
             **({"qtyRefs": [qty]} if qty else {})}
 
 
+SCHEDULE = ref("D1", 1, "Laddboxar 3 st")      # a product quotes the description, not the drawing
+TWO = ref("D1", 1, "Jordtag 2 st")
 POSTS = [post("1.1", 3, "R", ref("D2", 1, "LB")), post("1.2", 2, "R", ref("D2", 1, "SK")),
          post("1.3", 3, "B", ref("D2", 1, "SK")), post("1.4", 4, "R", ref("D2", 1, "Plan 1")),
-         post("1.5", 5, "B"), post("1.6", 2, "B"), post("1.7", 3, "B"), post("1.8", 4, "A", ref("D2", 1, "SK")),
-         post("1.9", 3, "A", ref("D2", 1, "LB"))]
+         post("1.5", 5, "B", ref("D1", 1, "Uttag 5 st")), post("1.6", 2, "B", TWO), post("1.7", 3, "B", SCHEDULE),
+         post("1.8", 4, "A", ref("D2", 1, "SK")), post("1.9", 3, "A", ref("D2", 1, "LB"))]
 
 
 def product(pid, q, lvl, posts=None, *refs):
@@ -69,10 +70,9 @@ def product(pid, q, lvl, posts=None, *refs):
             **({"posts": posts} if posts is not None else {})}
 
 
-SCHEDULE = ref("D1", 1, "Laddboxar 3 st")      # a product quotes the description, not the drawing
 PRODUCTS = [product("P1", 3, "R", ["1.1"], SCHEDULE), product("P2", 2, "R", ["1.2"], SCHEDULE),
             product("P3", 3, "R", None, SCHEDULE), product("P4", 3, "R", None, ref("D2", 1, "LB")),
-            product("P5", 1, "R", None, ref("D2", 1, "LB")), product("P6", 2, "B", ["1.2"], SCHEDULE),
+            product("P5", 1, "R", None, ref("D2", 1, "LB")), product("P6", 2, "B", ["1.2"], TWO),
             product("P7", 5, "R", ["1.1", "1.7"], SCHEDULE)]
 
 
@@ -81,11 +81,12 @@ def table_row(rid, cells, lvl, *refs):
 
 
 PLAN = {"id": "plan", "title": "Räknat på planen", "cols": [{"k": "what", "label": "Vad"}],
-        "rows": [table_row("t1", {"what": "LB", "s1": 3, "sum": 6}, "R", ref("D2", 1, "LB")),
+        "rows": [table_row("t1", {"what": "LB", "s1": 3, "sum": 3}, "R", ref("D2", 1, "LB")),
                  table_row("t2", {"what": "SK", "n": 2}, "R", ref("D2", 1, "SK")),
                  table_row("t3", {"what": "Armaturer", "n": 4}, "R", ref("D2", 1, "Plan 1")),
                  table_row("t4", {"what": "Register", "not": "en rad per lägenhet"}, "R", ref("D2", 1, "Plan 1")),
-                 table_row("t5", {"what": "SK angivna", "n": 2}, "B", ref("D2", 1, "SK"))]}
+                 table_row("t5", {"what": "Angivna", "n": 2}, "B", TWO),
+                 table_row("t6", {"what": "SK angivna", "n": 2}, "B", ref("D2", 1, "SK"))]}
 
 
 @pytest.fixture(scope="module")
@@ -94,7 +95,7 @@ def built():
              "products": [dict(p) for p in PRODUCTS], "tables": [dict(PLAN, rows=[dict(r) for r in PLAN["rows"]])],
              "flags": [{"id": "F1", "kind": "saknas", "title": "Elritningar saknas", "desc": "", "refs": [],
                         "posts": []}]}
-    return build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00", LABELS, {})
+    return build(draft, INTAKE, LINES, LABELS)
 
 
 def row(bundle, what):
@@ -108,7 +109,7 @@ def row(bundle, what):
     pytest.param("Uttag", "A", None, id="a quote of a page that is no drawing has no code count"),
     pytest.param("Laddboxar på kopian", "R", None, id="a duplicate page counts as its original"),
     pytest.param("Laddboxar i texten", "A", 1, id="code's other number outweighs the line that states the count"),
-    pytest.param("Laddboxar per plats", "B", None, id="a line that states the count in words states it"),
+    pytest.param("Laddboxar per plats", "A", None, id="a line that does not print the number does not state it"),
     pytest.param("Laddboxar angivna och räknade", "B", None, id="stated wins when code also gets the number"),
     pytest.param("Platser", "SM", None, id="a number that comes as text is unknown"),
     pytest.param("Grupper", "SM", None, id="a count without a number is unknown"),
@@ -128,12 +129,12 @@ def test_the_models_raw_counts_do_not_stay_in_the_bundle(built):
 def test_the_table_shows_codes_number_and_the_report_counts_each_mark(built):
     bundle, report, _ = built
     assert [c["k"] for c in bundle["tables"][0]["cols"]] == ["what", "n", "drawn", "how"]
-    assert report["counts"] == {"stated": 2, "counted": 2, "worked_out": 4, "unknown": 2}
+    assert report["counts"] == {"stated": 1, "counted": 2, "worked_out": 5, "unknown": 2}
 
 
 def test_a_table_where_code_agrees_or_has_no_count_has_no_column_for_it():
     table, *_ = count_table([{"what": "Laddboxar", "n": 3, "refs": [ref("D2", 1, "LB")]}], set(),
-                           {("D2", 1): {"LB": [[0, 0]] * 3}}, {}, {})
+                           {("D2", 1): {"LB": [[0, 0]] * 3}}, {}, {}, LINES)
     assert table is not None
     assert [c["k"] for c in table["cols"]] == ["what", "n", "how"]
 
@@ -145,7 +146,7 @@ def test_a_table_where_code_agrees_or_has_no_count_has_no_column_for_it():
     pytest.param("1.4", "A", id="counted is lowered where code has no count"),
     pytest.param("1.5", "A", id="stated is lowered where the table holds its number as assumed"),
     pytest.param("1.6", "B", id="a count of the table with another number leaves the post"),
-    pytest.param("1.7", "B", id="a stated post no count holds stays stated"),
+    pytest.param("1.7", "B", id="a post whose quote prints its number stays stated"),
     pytest.param("1.8", "A", id="an assumed post stays assumed"),
     pytest.param("1.9", "A", id="an assumed post stays assumed where code gets its number"),
 ])
@@ -160,8 +161,8 @@ def test_a_post_never_shows_a_surer_mark_than_holds_for_its_number(built, nr, lv
     pytest.param("P3", "A", id="a product that names no post and that code cannot confirm drops"),
     pytest.param("P4", "R", id="a product that names no post and that code confirms by its refs stays counted"),
     pytest.param("P5", "A", id="a product that names no post and that code contradicts drops"),
-    pytest.param("P6", "B", id="a stated product is not touched"),
-    pytest.param("P7", "R", id="a product is judged by its posts' marks, never by a number that happens to be equal"),
+    pytest.param("P6", "B", id="a product whose quote prints its number stays stated"),
+    pytest.param("P7", "A", id="a product with another number than any count of its posts drops"),
 ])
 def test_a_product_is_no_surer_than_the_posts_it_names(built, pid, lvl):
     bundle, *_ = built
@@ -169,11 +170,12 @@ def test_a_product_is_no_surer_than_the_posts_it_names(built, pid, lvl):
 
 
 @pytest.mark.parametrize(("rid", "lvl"), [
-    pytest.param("t1", "R", id="a row stays counted where code's count is one of its numbers"),
+    pytest.param("t1", "R", id="a row stays counted where code counts each of its numbers"),
     pytest.param("t2", "A", id="a row drops where code counts another number"),
     pytest.param("t3", "A", id="a row drops where code has no count"),
-    pytest.param("t4", "R", id="a row that prints no number is left alone"),
-    pytest.param("t5", "B", id="a stated row is not touched"),
+    pytest.param("t4", "A", id="a row that prints no number drops"),
+    pytest.param("t5", "B", id="a stated row stays where its quote prints its number"),
+    pytest.param("t6", "A", id="a stated row drops where code counts another number"),
 ])
 def test_a_row_of_the_readings_own_table_is_counted_only_where_code_confirms_it(built, rid, lvl):
     bundle, *_ = built
@@ -182,28 +184,30 @@ def test_a_row_of_the_readings_own_table_is_counted_only_where_code_confirms_it(
 
 
 def test_a_stated_count_that_holds_a_posts_number_leaves_the_post():
-    p = post("2.1", 3, "B")
-    post_marks([p], [{"id": "n1", "cells": {"what": "Laddboxar", "n": 3}, "lvl": "B", "posts": ["2.1"]}], {}, {}, {})
+    p, row = post("2.1", 3, "B", SCHEDULE), {"id": "n1", "cells": {"what": "Laddboxar", "n": 3}, "lvl": "B"}
+    post_marks([p], [{**row, "posts": ["2.1"]}], {}, {}, {}, LINES, {})
     assert p["lvl"] == "B"
 
 
-def test_a_post_in_percent_keeps_its_mark():
-    p = dict(post("2.2", 10, "R"), unit="%")
-    post_marks([p], [], {}, {}, {})
-    assert p["lvl"] == "R"
+def test_a_rate_in_percent_is_stated_only_where_its_quote_prints_it():
+    lines = {"D1": [[[10, 10, 70, 2, "Provning 10 % av arbetet"]]]}
+    printed = source(lines, "D1", 1, "Provning 10 %")
+    posts = [dict(post(f"2.{t}", None, "B", printed), unit="%", t=t) for t in (0.1, 0.2)]
+    post_marks(posts, [], {}, {}, {}, lines, {})
+    assert [p["lvl"] for p in posts] == ["B", "A"]
 
 
 def test_a_post_outside_the_hours_or_proposed_keeps_its_mark_where_code_counts_another_number():
     """Only a post at B or R can show a surer mark than holds: EXT is outside the hours, SP is not yet taken."""
     lb = ref("D2", 1, "LB")
     posts = [post("2.7", 2, "EXT", lb), post("2.8", 2, "SP", lb)]
-    post_marks(posts, [], {("D2", 1): {"LB": [[0, 0]] * 3}}, {}, {})
+    post_marks(posts, [], {("D2", 1): {"LB": [[0, 0]] * 3}}, {}, {}, LINES, {})
     assert [p["lvl"] for p in posts] == ["EXT", "SP"]
 
 
 def test_a_product_drops_where_a_post_it_names_is_unknown():
     pr = product("P9", 2, "R", ["2.3"], SCHEDULE)
-    place_marks([pr], [], [post("2.3", 2, "SM")], {}, {}, {})
+    place_marks([pr], [], [post("2.3", 2, "SM")], {}, {}, {}, LINES, {}, [])
     assert pr["lvl"] == "A"
 
 
@@ -280,8 +284,7 @@ GUIDED = [
 
 
 def build_counts(tallies):
-    return build({"posts": [dict(p) for p in POSTS], "tallies": tallies}, INTAKE, LINES, "brf-test",
-                 "2026-01-01T00:00:00+00:00", LABELS, {})
+    return build({"posts": [dict(p) for p in POSTS], "tallies": tallies}, INTAKE, LINES, LABELS)
 
 
 @pytest.fixture(scope="module")

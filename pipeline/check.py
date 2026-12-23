@@ -1,20 +1,19 @@
 """Check (code only): the model's answers + intake -> bundle.json and report.json.
 
 Every ref is resolved with resolve_quote, a port of resolveQuote in app/src/lib/refs.ts, against the
-LinesFile this run wrote, so a ref left in the bundle is one the app finds and boxes. A numbered quote must start and
-end on the stated lines of its own page. Only a legacy quote can move to another page of the same doc. An unresolved
-ref is removed and listed in the report, and its item stays.
-A quote of text masked by --mask-amounts matches with each marker read as the amount printed in its place, and is
-kept as printed. A quote of a word broken over two lines of a PDF is kept with the word joined.
+LinesFile this run wrote, so a ref left in the bundle is one the app finds and boxes. A quote must start and end on the
+lines of the page it names. An unresolved ref is removed and listed in the report, and its item stays.
+A marker in a quote stands for the price printed in its place, and the quote is kept as printed. A quote of a word
+broken over two lines of a PDF is kept with the word joined.
 Code computes the hours and fills the fields that need no model. On every page it counts the lines the checked quotes
 cover. It joins the list of what the tender asks with the posts by id: an entry that the outline row of a post names
 is taken, and an entry of work or material that no post takes is open unless the frame set it aside with a reason. A
 product keeps its E-nummer only when a checked quote of it prints the digits. The tender form's fields become the
 sections of the Anbud tab: a field keeps the checked quote of its label, and it is filled only by an answer whose
-quote checked and never when it is a price or a percentage. For numbered fields only a supported numeric answer is
-locked. The counts the calculation rests on become the first quantity table. A count is marked stated when the line
-the reading names as stating it checked, and counted when code's own count of the drawing labels its quotes name
-gets its number. Where code gets another number it is assumed.
+quote checked and never when it is a price or a percentage. Only a supported numeric answer is locked. The counts the
+calculation rests on become the first quantity table. A count is marked stated when the line the reading names as
+stating it checked, and counted when code's own count of the drawing labels its quotes name gets its number. Where code
+gets another number it is assumed.
 A count taken from a drawing is a guide count, and so are the posts that rest on it, when the line where the tender
 says that drawing is only a guide checked: the app shows it as "ca".
 Two drawing pages that show one part of a floor are found by where identical labels stand on both, and a count over both
@@ -28,7 +27,7 @@ import re
 from collections import Counter
 from decimal import Decimal
 
-from pipeline.intake import AMOUNT, MASK, READ, SHEET_UNIT, sheet_body
+from pipeline.intake import MASK, READ, SHEET_UNIT, sheet_body
 
 _WS = re.compile(r"[\t\n\v\f\r    -     　﻿]+")   # JS \s
 _QUOTES = re.compile(r"[“”\"'‘’]")
@@ -122,7 +121,7 @@ def _workbook_view(pages):
 
 
 def workbook_boxes(pages):
-    """The numbered reader's view of an XLSX LinesFile, with the original box and page indices."""
+    """The reader's view of an XLSX LinesFile, with the original box and page indices."""
     return _workbook_view(pages)[0]
 
 
@@ -164,7 +163,7 @@ def _build(ls, join_hyphen: bool, numbers=None):
 
 
 def _occurrence(text, owner, target, last, numbers, expected, single):
-    """First legacy match, or the unique match spanning both ends of a numbered range."""
+    """First match, or within line bounds the unique match spanning both their ends."""
     at = text.find(target)
     if numbers is None:
         return at
@@ -245,10 +244,6 @@ def _assume(item, reason):
     item["quantityReason"] = reason
 
 
-def _numbered(refs):
-    return isinstance(refs, list) and any(isinstance(r, dict) and "line" in r for r in refs)
-
-
 _SIGNS = frozenset("+-−–—")
 
 
@@ -276,27 +271,24 @@ def _context(ref, lines, *, quantity=False):
     Only the excerpt can supply evidence. Surrounding text can disqualify a cut token but cannot
     supply a missing number. Do not store any of this extra source text in the answer or bundle.
     """
-    if lines is None or "line" not in ref:
-        before, quoted, after = "", ref["q"], ""
-    else:
-        pages = lines.get(ref["d"], [])
+    pages = lines.get(ref["d"], [])
+    span = quote_span(pages, ref["p"], ref["q"], ref["line"], ref["endLine"])
+    if not span and MASK in ref["q"]:
+        # Closing can receive the original LinesFile with an already masked reference.
+        pages = workbook_boxes(pages)
         span = quote_span(pages, ref["p"], ref["q"], ref["line"], ref["endLine"])
-        if not span and MASK in ref["q"]:
-            # Closing can receive the original LinesFile with an already masked reference.
-            pages = workbook_boxes(pages)
-            span = quote_span(pages, ref["p"], ref["q"], ref["line"], ref["endLine"])
-        if not span:
-            return "", 0, 0
-        page = pages[ref["p"] - 1]
-        before, quoted, after = _excerpt(page, span, quantity=quantity)
-        # A comma may occupy a box by itself. Retain the digits on its far side even for a cropped quote.
-        first, last = min(span), max(span)
-        for i in range(first - 1, max(-1, first - 3), -1):
-            gap = _quantity_break(page[i], page[i + 1]) if quantity else "\n"
-            before = page[i][4] + gap + before
-        for i in range(last + 1, min(len(page), last + 3)):
-            gap = _quantity_break(page[i - 1], page[i]) if quantity else "\n"
-            after += gap + page[i][4]
+    if not span:
+        return "", 0, 0
+    page = pages[ref["p"] - 1]
+    before, quoted, after = _excerpt(page, span, quantity=quantity)
+    # A comma may occupy a box by itself. Retain the digits on its far side even for a cropped quote.
+    first, last = min(span), max(span)
+    for i in range(first - 1, max(-1, first - 3), -1):
+        gap = _quantity_break(page[i], page[i + 1]) if quantity else "\n"
+        before = page[i][4] + gap + before
+    for i in range(last + 1, min(len(page), last + 3)):
+        gap = _quantity_break(page[i - 1], page[i]) if quantity else "\n"
+        after += gap + page[i][4]
     before, quoted, after = (s.replace("\u00ad", "").replace("\ufeff", " ") for s in (before, quoted, after))
     text = before + quoted + after
     # Wrapped workbook amounts are already masked. For other sources exclude prices in the same box,
@@ -331,7 +323,7 @@ def _decimal(token):
     return Decimal("".join(groups) + fraction)
 
 
-def _stated(refs, quantity, lines=None, *, percent=False):
+def _stated(refs, quantity, lines, *, percent=False):
     """Compare exact printed decimal values, never substrings, label digits or inferred word meanings."""
     if type(quantity) not in (int, float, Decimal):
         return False
@@ -411,29 +403,6 @@ def _original(page, span):
     return _excerpt(page, span)[1]
 
 
-def unique_lines(pages, page: int, quote: str) -> tuple[int, int] | None:
-    """Derive line numbers only when the unnumbered and numbered checks select one exact occurrence."""
-    span = quote_span(pages, page, quote)
-    if not span:
-        return None
-    printed = pages[page - 1]
-    target = _norm(quote)
-    # The ordinary resolver accepts both forms of a word broken over two lines.
-    for join_hyphen in (True, False):
-        text = _build(printed, join_hyphen)[0]
-        start = text.find(target)
-        if start < 0 or text.find(target, start + 1) >= 0:
-            return None
-    first, last = min(span) + 1, max(span) + 1
-    if quote_span(pages, page, quote, first, last) != span:
-        return None  # includes cuts through a printed number
-    before, exact, after = _excerpt(printed, span)
-    if (exact.split() != quote.split() or (_label_char(before[-1:]) and _label_char(exact[:1]))
-            or (_label_char(after[:1]) and _label_char(exact[-1:]))):
-        return None
-    return first, last
-
-
 def anchored(ref, pages, *, keep_mask: bool, redact: bool = False, views=None):
     """Match only the precise indicated occurrence. Only a final bundle may restore masked amounts."""
     if not isinstance(ref.get("q"), str):
@@ -475,34 +444,10 @@ def anchored(ref, pages, *, keep_mask: bool, redact: bool = False, views=None):
     return p, redacted if keep_mask and redacted else _original(region, span)
 
 
-def _printed(page, q: str):
-    """Legacy placement. U+FFFE marks a line break in PDF text. The printed lines leave it out."""
-    q = _BREAK.sub("", q)
-    k = q.count(MASK)
-    if not k:
-        return q if resolve_quote([page], 1, q) else None
-    amounts = [a for line in page for a in AMOUNT.findall(line[4])]
-    head, *tails = q.split(MASK)
-    for s in range(len(amounts) - k + 1):
-        printed = head + "".join(a + t for a, t in zip(amounts[s:s + k], tails, strict=True))
-        if resolve_quote([page], 1, printed):
-            return printed
-    return None
-
-
 def place(ref, lines, *, views=None):
-    """(page, quote as printed there) of the ref: its own page first, then the doc's other pages in order."""
-    # Numbered references must resolve in place, before any legacy page search.
-    if not isinstance(ref, dict) or not isinstance(ref.get("q"), str) or not isinstance(ref.get("d"), str):
-        return None
+    """(page, quote as printed there) of the ref, or None."""
     pages = lines.get(ref["d"])
-    if not pages:
-        return None
-    if "line" in ref or "endLine" in ref:
-        return anchored(ref, pages, keep_mask=False, views=views)
-    own = [ref["p"]] if isinstance(ref.get("p"), int) and 1 <= ref["p"] <= len(pages) else []
-    order = own + [n for n in range(1, len(pages) + 1) if n not in own]
-    return next(((n, q) for n in order if (q := _printed(pages[n - 1], ref["q"]))), None)
+    return anchored(ref, pages, keep_mask=False, views=views) if pages else None
 
 
 def unplaced(kind, item, ref):
@@ -511,14 +456,14 @@ def unplaced(kind, item, ref):
             "why": "quote not found" if isinstance(ref, dict) and ref.get("q") else "no quote"}
 
 
-def verify_refs(node, lines, tally, dropped, cited, kind, item=None, *, views=None, pending=None):
-    """Keep each ref under refs, qtyRefs, src or guide that resolves and list it in cited with its line bounds.
-    Drop the rest. A src or guide of null is no ref: it goes without a note. A kept
-    ref loses the label the model wrote on it, so the app names it by its document and page, never by the reading's
-    code."""
+def verify_refs(node, lines, dropped, cited, kind, views, pending, item=None):
+    """Keep each ref under refs, qtyRefs, src or guide that resolves and list it in cited with its line bounds. Drop
+    the rest. A src or guide of null is no ref: it goes without a note. A kept ref loses the label the model wrote on
+    it, so the app names it by its document and page, never by the reading's code. pending holds each kept ref whose
+    quote gets its printed amounts back at the end."""
     if isinstance(node, list):
         for x in node:
-            verify_refs(x, lines, tally, dropped, cited, kind, item, views=views, pending=pending)
+            verify_refs(x, lines, dropped, cited, kind, views, pending, item)
         return
     if not isinstance(node, dict):
         return
@@ -530,28 +475,19 @@ def verify_refs(node, lines, tally, dropped, cited, kind, item=None, *, views=No
             dropped.append(unplaced(kind, item, ref))
             return False
         page, printed = found
-        tally["verified" if page == ref.get("p") else "moved"] += 1
-        ref["p"] = page
-        ref.pop("label", None)
-        if "line" in ref:
-            ref.pop("r", None)  # explicit rectangles must never override a checked quote
-            if pending is not None:
-                ref.pop("partialLabel", None)
-                pending.append((kind, ref, printed))
-        if pending is None or "line" not in ref or MASK not in ref["q"]:
+        for key in ("label", "r", "partialLabel"):     # explicit rectangles must never override a checked quote
+            ref.pop(key, None)
+        pending.append((kind, ref, printed))
+        if MASK not in ref["q"]:
             ref["q"] = printed
-        cited.append((kind, ref["d"], page, printed, ref.get("line"), ref.get("endLine")))
+        cited.append((kind, ref["d"], page, printed, ref["line"], ref["endLine"]))
         return True
 
     given = node.copy()
-    numbered = False
     for key in ("refs", "qtyRefs"):
         if isinstance(refs := node.get(key), list):
-            numbered |= any(isinstance(r, dict) and ("line" in r or "endLine" in r) for r in refs)
-            positional = numbered and kind == "form" and "label" in node
-            node[key] = checked_list([r if keep(r) else None for r in refs], positional)
-    if numbered:
-        quantity_evidence(kind, given, node)
+            node[key] = checked_list([r if keep(r) else None for r in refs], kind == "form" and "label" in node)
+    quantity_evidence(kind, given, node)
     if "src" in node and (node["src"] is None or not keep(node["src"])):
         del node["src"]
     if "guide" in node and (node["guide"] is None or not keep(node["guide"])):
@@ -560,7 +496,7 @@ def verify_refs(node, lines, tally, dropped, cited, kind, item=None, *, views=No
         if kind == "tables" and key == "cells":  # arbitrary column names, never source fields
             continue
         if key not in ("refs", "qtyRefs", "src", "guide"):
-            verify_refs(value, lines, tally, dropped, cited, kind, item, views=views, pending=pending)
+            verify_refs(value, lines, dropped, cited, kind, views, pending, item)
 
 
 # ---- coverage: what the result cites on each page ----
@@ -606,12 +542,6 @@ def coverage(docs, lines, cited, dup):
 # ---- the list of what the tender asks, joined with the posts ----
 
 PRICED = ("arbete", "material")     # the kinds of entry that a post takes, or that is set aside with a reason
-
-
-def is_open(entry) -> bool:
-    """An entry of work or material that no post takes and that was not set aside: the check step gives it status
-    'fraga' and no posts."""
-    return entry.get("status") == "fraga" and not entry.get("posts")
 
 
 def take(krav, posts, outline, aside):
@@ -661,9 +591,9 @@ _ENR = re.compile(r"(?<!\w)(?<!\d[.,])(?:[Ee][^\S\r\n]*)?"
                   r"([0-9]{7}|[0-9]{2}[^\S\r\n]+[0-9]{3}[^\S\r\n]+[0-9]{2})(?!\w|[.,]\d)")
 
 
-def checked_enr(product, lines=None) -> str:
+def checked_enr(product, lines) -> str:
     """The seven digits must occur together in one quote, as one number or in the printed 2-3-2 format.
-    Pass lines when checking numbered references so a cut label cannot masquerade as an article code.
+    A cut label cannot masquerade as an article code.
     """
     code = str(product.get("enr") or "").strip()
     if not _ENR.fullmatch(code):
@@ -683,17 +613,14 @@ def checked_enr(product, lines=None) -> str:
     return ""
 
 
-def printed_enr(products, lines=None):
+def printed_enr(products, lines):
     """Keep a product's E-nummer only when its digits stand in a checked quote of its refs, and return how many were
     kept and which were dropped. Run it after the refs are checked."""
     kept, dropped = 0, []
     for p in products:
-        if not isinstance(p, dict) or "enr" not in p:
+        if "enr" not in p:
             continue
-        n = digits(p["enr"])
-        refs = p.get("refs") or []
-        supported = checked_enr(p, lines) if _numbered(refs) else n and any(n in digits(r.get("q")) for r in refs)
-        if supported:
+        if checked_enr(p, lines):
             kept += 1
         else:
             dropped.append({"item": p.get("id"), "enr": p.pop("enr")})
@@ -828,11 +755,11 @@ def code_count(sheets) -> int | None:
     return sum(sum(s.values()) for s in sheets.values()) if sheets and all(sheets.values()) else None
 
 
-def count_table(rows, nrs, index, dup, overlap, lines=None):
+def count_table(rows, nrs, index, dup, overlap, lines):
     """The counts the calculation rests on, as a table, and how many have each mark. A count is unknown (SM) without a
     number. Where code counts the labels its quotes name on the drawing pages they quote, with drawing_counts, and gets
     another number, it is the reading's own (A) and shows code's number beside its own. Otherwise it is stated (B) when
-    src, the line the reading says states it in digits or in words, checked, and counted (R) when code gets its number.
+    src, the line the reading says states it, checked and prints its digits, and counted (R) when code gets its number.
     Every other count is A: on a tender with an AF the reading listed 10 risers, as counted, where the sketch prints 11.
     A count keeps the posts that exist. A count taken from a drawing, one with a number that quotes a drawing page and
     that no line states, is a guide count when guide, the line where the tender says that drawing is only a guide,
@@ -851,7 +778,7 @@ def count_table(rows, nrs, index, dup, overlap, lines=None):
         refs = ([src] if src else []) + [x for x in r.get("refs") or [] if x != src]
         sheets = drawing_counts(refs, index, dup, overlap)
         drawn = code_count(sheets)
-        stated = src and ("line" not in src or _stated([src], n, lines))
+        stated = src and _stated([src], n, lines)
         lvl = ("SM" if n is None else "A" if drawn not in (None, n) else "B" if stated else "R" if drawn == n else "A")
         marks[lvl] += 1
         posts = [str(p) for p in r.get("posts") or [] if str(p) in nrs] if isinstance(r.get("posts"), list) else []
@@ -861,7 +788,7 @@ def count_table(rows, nrs, index, dup, overlap, lines=None):
         out.append({"id": f"n{len(out) + 1}", "cells": cells, "lvl": lvl, "refs": refs,
                     **({"posts": posts} if posts else {})})
         if lvl == "A":
-            if _numbered(refs) and (src or drawn is not None):
+            if refs and (src or drawn is not None):
                 _assume(out[-1], _quantity_reason(n, drawn))
             elif r.get("quantityReason"):
                 _assume(out[-1], r["quantityReason"])
@@ -893,7 +820,7 @@ def _quantity_reason(q, drawn, *, counted=False):
     return "Den angivna mängden kunde inte verifieras som ett eget tal i citatet."
 
 
-def post_marks(posts, rows, index, dup, overlap, lines=None, *, sums=None):
+def post_marks(posts, rows, index, dup, overlap, lines, sums):
     """Lower each post that shows a surer mark than holds for its number. A post's quantity is counted (R) only when
     code's count of the labels its quantity quotes, by the rule of count_table, gets its number. A post at B or R is
     the reading's own (A) where code counts another number, where it is R and code has no count, and where the counts
@@ -905,9 +832,9 @@ def post_marks(posts, rows, index, dup, overlap, lines=None, *, sums=None):
             for nr in r.get("posts") or []:
                 held.setdefault(nr, set()).add(r["cells"]["n"])
     for p in posts:
-        if not isinstance(p, dict) or p.get("lvl") not in ("B", "R"):
+        if p.get("lvl") not in ("B", "R"):
             continue
-        if sums and (calculation := sums.get(p["nr"])):
+        if calculation := sums.get(p["nr"]):
             if calculation["status"] != "supported":
                 _assume(p, calculation["reason"])
             continue
@@ -915,14 +842,6 @@ def post_marks(posts, rows, index, dup, overlap, lines=None, *, sums=None):
         refs = p.get("qtyRefs") or p.get("refs") or []
         counted = p["lvl"] == "R"
         assumed = type(q) in (int, float) and q in held.get(str(p.get("nr")), ())
-        if not _numbered(refs):
-            # Legacy evidence used only explicit quantity sources, and left percentage rates untouched.
-            if type(q) in (int, float) and p.get("unit") != "%":
-                sources = p["qtyRefs"] if isinstance(p.get("qtyRefs"), list) else []
-                drawn = code_count(drawing_counts(sources, index, dup, overlap))
-                if drawn not in (None, q) or (counted and drawn is None) or assumed:
-                    p["lvl"] = "A"
-            continue
         if p.get("unit") == "%":
             if counted or not _stated(refs, p.get("t"), lines, percent=True):
                 _assume(p, "Procentsatsen kunde inte verifieras i citatet.")
@@ -959,7 +878,6 @@ def count_flags(posts, index, dup, overlap) -> list:
     return out
 
 
-
 def _cites_material(article: dict, requirement: dict) -> bool:
     if (article["d"], article["p"]) != (requirement["d"], requirement["p"]):
         return False
@@ -970,23 +888,22 @@ def _cites_material(article: dict, requirement: dict) -> bool:
             and lines[start:stop] == requirement["q"].split("\n"))
 
 
-def place_marks(products, tables, posts, index, dup, overlap, lines=None, *, sums=(), krav=()):
+def place_marks(products, tables, posts, index, dup, overlap, lines, sums, krav):
     """Lower each product and each row of the reading's own tables that shows counted (R) where code did not confirm
     it. A product is no surer than the posts it names: it is A where one of them is A or SM after post_marks. A
     product quotes the schedule, not the drawing, so its own refs judge it only where it names no post: on the school
     25 products named posts code confirms and quoted only the schedule. That product, and a row that prints a number,
     stay R only when code's count of the labels their own refs name, by the rule of count_table, is the product's
-    quantity or one of the row's numbers. A numbered product must have an actual matching count on the product
-    or a linked post. The older bundles accepted the link alone."""
-    lvl = {str(p.get("nr")): p.get("lvl") for p in posts if isinstance(p, dict)}
+    quantity or one of the row's numbers. A product must have an actual matching count of its own or on a linked
+    post."""
+    lvl = {str(p.get("nr")): p.get("lvl") for p in posts}
     # A sum for installation cannot establish who supplies the material, even at the same quantity.
     counted = {str(p.get("nr")): (p.get("q"), p.get("unit")) for p in posts
-               if isinstance(p, dict) and p.get("lvl") == "R" and p.get("qtyRefs") and p.get("unit") != "%"
+               if p.get("lvl") == "R" and p.get("qtyRefs") and p.get("unit") != "%"
                and p.get("nr") not in sums}
-    components = {(r["d"], r["p"], r["line"]) for p in posts if sums and p["nr"] in sums
-                  for r in p.get("qtyRefs", [])}
+    components = {(r["d"], r["p"], r["line"]) for p in posts if p["nr"] in sums for r in p.get("qtyRefs", [])}
     work = {(r["d"], r["p"], i) for k in krav if k.get("cat") == "arbete"
-            for r in k.get("refs", []) if "line" in r for i in range(r["line"], r["endLine"] + 1)}
+            for r in k.get("refs", []) for i in range(r["line"], r["endLine"] + 1)}
     material = {k["id"]: k.get("refs", []) for k in krav if k.get("cat") == "material"}
 
     def purchase_sources(refs, ids):
@@ -1000,55 +917,43 @@ def place_marks(products, tables, posts, index, dup, overlap, lines=None, *, sum
                 yield r
 
     def drawn(item):
-        refs = [r for r in item.get("refs") or [] if isinstance(r, dict)]
-        return code_count(drawing_counts(refs, index, dup, overlap))
+        return code_count(drawing_counts(item.get("refs") or [], index, dup, overlap))
     for pr in products:
-        if not isinstance(pr, dict) or pr.get("lvl") not in ("B", "R"):
+        if pr.get("lvl") not in ("B", "R"):
             continue
-        refs = pr.get("refs") or []
+        refs, posted = pr.get("refs") or [], [str(n) for n in pr.get("posts") or []]
+        q, c = pr.get("q"), drawn(pr)
         if pr["lvl"] == "B":
-            if _numbered(refs):
-                q, c = pr.get("q"), drawn(pr)
-                if c not in (None, q) or not _stated(refs, q, lines):
-                    _assume(pr, _quantity_reason(q, c))
-                elif (components or (work and pr.get("materialIds"))) and not _stated(
-                        purchase_sources(refs, pr.get("materialIds")), q, lines):
-                    _assume(pr, "Mängden för arbetet styrker inte inköpet. Kontrollera leveransansvaret.")
-            continue
-        named = [lvl[str(n)] for n in pr["posts"] if str(n) in lvl] if isinstance(pr.get("posts"), list) else []
-        if _numbered(refs):
-            q, c = pr.get("q"), drawn(pr)
-            backed = any(counted.get(str(n)) == (q, pr.get("unit")) for n in pr.get("posts") or [])
-            if any(m in ("A", "SM") for m in named):
-                _assume(pr, "En tillhörande post har antagen eller saknad mängd.")
-            elif q is None or c not in (None, q) or (c is None and not backed):
-                _assume(pr, _quantity_reason(q, c, counted=True))
-        elif (any(m in ("A", "SM") for m in named) if named else (c := drawn(pr)) is None or c != pr.get("q")):
-            pr["lvl"] = "A"
-    for r in (r for t in tables if isinstance(t, dict) for r in t.get("rows") or [] if isinstance(r, dict)):
+            if c not in (None, q) or not _stated(refs, q, lines):
+                _assume(pr, _quantity_reason(q, c))
+            elif (components or (work and pr.get("materialIds"))) and not _stated(
+                    purchase_sources(refs, pr.get("materialIds")), q, lines):
+                _assume(pr, "Mängden för arbetet styrker inte inköpet. Kontrollera leveransansvaret.")
+        elif any(lvl.get(n) in ("A", "SM") for n in posted):
+            _assume(pr, "En tillhörande post har antagen eller saknad mängd.")
+        elif q is None or c not in (None, q) or (
+                c is None and not any(counted.get(n) == (q, pr.get("unit")) for n in posted)):
+            _assume(pr, _quantity_reason(q, c, counted=True))
+    for r in (r for t in tables for r in t.get("rows") or []):
         nums = [v for v in (r.get("cells") or {}).values() if isinstance(v, int | float) and not isinstance(v, bool)]
         refs = r.get("refs") or []
-        if _numbered(refs) and r.get("lvl") in ("B", "R"):
+        if r.get("lvl") in ("B", "R"):
             c = drawn(r)
             supported = all(n == c for n in nums) if r["lvl"] == "R" else all(_stated(refs, n, lines) for n in nums)
             if not nums or (c is not None and c not in nums) or not supported:
                 _assume(r, "Alla mängder på raden kunde inte verifieras mot källan.")
-        elif r.get("lvl") == "R" and nums and drawn(r) not in nums:
-            r["lvl"] = "A"
 
 
 # ---- the tender form ----
 
 KINDS = ("price", "pct", "number", "text")     # what a field of the form asks for; the kinds FORM names
-OFFER = ("price", "pct")                        # the kinds that are the bidder's offer, never filled from the tender
 
 
-def _answer_source(kind, value, refs, lines, *, numbered):
+def _answer_source(kind, value, refs, lines):
     """Choose the source that actually supports the value shown on a locked field."""
-    if not numbered and not _numbered(refs):
-        return refs[0] if refs else None
-    # A text quote can be a prompt or an unselected option. Numbered references carry no bidder
-    # selection state, so even an exact copy of a printed choice must stay editable.
+    # A price and a percentage are the bidder's offer, never filled from the tender. A text quote can be a prompt or an
+    # unselected option. References carry no bidder selection state, so even an exact copy of a printed choice must
+    # stay editable.
     if kind != "number":
         return None
     printed = value.replace("\u00ad", "").translate(_NEW_DIGITS)
@@ -1058,33 +963,31 @@ def _answer_source(kind, value, refs, lines, *, numbered):
         return None
     if sign and sign != "+":
         n = n.copy_negate()
-    return next((r for r in refs if "line" in r and _stated([r], n, lines)), None)
+    return next((r for r in refs if _stated([r], n, lines)), None)
 
 
-def form(fields, lines=None):
+def form(fields, lines):
     """The Anbud tab's sections and the counts, from the form's fields that the docs requests wrote, after their quotes
     are checked. A field keeps its first checked label quote as src. Drop a field without one. A supported answer
     provides the readonly value and valueSrc. Leave unsupported answers and bidder prices and percentages editable.
     Fields one after the other under the same heading make one section."""
     sections, counts = [], {"fields": 0, "filled": 0, "dropped": 0}
     for f in fields:
-        label = str(f.get("label") or "").strip() if isinstance(f, dict) else ""
+        label = str(f.get("label") or "").strip()
         if not label or not f.get("refs"):
             counts["dropped"] += 1
             continue
         kind = f.get("kind") if f.get("kind") in KINDS else "text"
         field = {"id": f"A{counts['fields'] + 1}", "label": label, "kind": kind, "src": f["refs"][0]}
-        if "line" in field["src"]:
-            if isinstance(cell := f.get("cell"), str) and cell.strip():
-                field["cell"] = cell
-            if len(f["refs"]) > 1:
-                field["columnSrc"] = f["refs"][1]
+        if (f.get("cell") or "").strip():
+            field["cell"] = f["cell"]
+        if len(f["refs"]) > 1:
+            field["columnSrc"] = f["refs"][1]
         if unit := str(f.get("unit") or "").strip():
             field["unit"] = unit
         answer = f["answer"] if isinstance(f.get("answer"), dict) else {}
         value = str(answer.get("value") or "").strip()
-        if kind not in OFFER and value and (source := _answer_source(
-                kind, value, answer.get("refs") or [], lines, numbered="line" in field["src"])):
+        if value and (source := _answer_source(kind, value, answer.get("refs") or [], lines)):
             field.update(kind="readonly", value=value, valueSrc=source)
             counts["filled"] += 1
         counts["fields"] += 1
@@ -1153,17 +1056,16 @@ def _docs(intake, model_docs):
     return out
 
 
-def build(draft, intake, lines, slug, added_at, labels, overlap, *, review_posts=None, review_counts=None
+def build(draft, intake, lines, slug, added_at, labels, overlap, review_posts, review_counts
           ) -> tuple[dict, dict, dict]:
     """The bundle, the report's content part and the guide counts (count_table, b/guides.json). labels
     is code's label index (intake.labels, b/labels.json), and overlap the pages that overlap by it (overlaps,
-    b/overlaps.json). The draft's dropped, the refs of the list that read.py's check removed, are counted and listed
-    first among the refs dropped."""
+    b/overlaps.json). The draft's dropped, the refs the reader's own check removed, are counted and listed first among
+    the refs dropped."""
     bundle = dict(draft)
-    tally, dropped, cited = {"verified": 0, "moved": 0}, list(bundle.pop("dropped", [])), []
-    views, pending = {}, []
+    dropped, cited, views, pending = list(bundle.pop("dropped", [])), [], {}, []
     for kind, value in bundle.items():
-        verify_refs(value, lines, tally, dropped, cited, kind, views=views, pending=pending)
+        verify_refs(value, lines, dropped, cited, kind, views, pending)
     by_sha = {f["sha256"]: f for f in intake["files"] if f.get("id")}
     files = []
     for f in intake["files"]:
@@ -1209,10 +1111,9 @@ def build(draft, intake, lines, slug, added_at, labels, overlap, *, review_posts
     tallies = bundle.pop("tallies", None) or []
     counted, tallied, guided = count_table(tallies, {str(p.get("nr")) for p in posts}, index, dup, overlap, visible)
     rows = counted["rows"] if counted else []
-    sums = review_counts(posts, tallies, rows, visible, index, dup) if review_counts else {}
-    post_marks(posts, rows, index, dup, overlap, visible, sums=sums)
-    place_marks(bundle["products"], bundle["tables"], posts, index, dup, overlap, visible,
-                sums=sums, krav=bundle["krav"])
+    sums = review_counts(posts, tallies, rows, visible, index, dup)
+    post_marks(posts, rows, index, dup, overlap, visible, sums)
+    place_marks(bundle["products"], bundle["tables"], posts, index, dup, overlap, visible, sums, bundle["krav"])
     if counted:
         bundle["tables"] = [counted, *bundle["tables"]]
     total, by_lvl, by_sec = hours(posts)
@@ -1221,8 +1122,7 @@ def build(draft, intake, lines, slug, added_at, labels, overlap, *, review_posts
     for _, ref, printed in pending:
         ref["q"] = printed
     bundle["flags"] += count_flags(posts, index, dup, overlap)
-    if review_posts:
-        review_posts(bundle)
+    review_posts(bundle)
     bundle.setdefault("crew", {"mont": 2, "hoursPerWeek": 40})
     bundle.setdefault("overview", {"scopeIn": [], "scopeOut": [], "lead": ""})
     readable = [f for f in intake["files"] if f["kind"] in READ]
@@ -1238,7 +1138,8 @@ def build(draft, intake, lines, slug, added_at, labels, overlap, *, review_posts
                   "name": it.get("name") or it.get("title") or it.get("label")}
                  for kind in ("posts", "flags", "krav", "checklist", "products") for it in bundle[kind]
                  if isinstance(it, dict) and not (it.get("refs") or it.get("qtyRefs"))]
-    report = {"quotes": {**tally, "dropped": len(dropped)}, "dropped": dropped, "without_source": unsourced,
+    report = {"quotes": {"verified": len(cited), "moved": 0, "dropped": len(dropped)}, "dropped": dropped,
+              "without_source": unsourced,
               "posts": len(posts), "hours": round(total, 1),
               "hours_by_lvl": {str(k): round(v, 1) for k, v in by_lvl.items()},
               "hours_by_section": {str(k): round(v, 1) for k, v in by_sec.items()},

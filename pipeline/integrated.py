@@ -1,31 +1,29 @@
-"""Opt-in development reader. Checked groups feed the preview and advice while other groups are still reading."""
+"""The reader's steps. Checked groups feed the preview while other groups are still reading."""
 import json
 from collections import Counter, deque
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import nullcontext
 from itertools import batched, count, islice
 
-from ai_gateway.serve import MANAGED
-from pipeline import closing, decisions, drawings, evidence, load, measurements, preview, routing, step_events, workbook
+from pipeline import (
+    closing,
+    decisions,
+    drawings,
+    evidence,
+    fast_extract,
+    load,
+    measurements,
+    preview,
+    routing,
+    step_events,
+    workbook,
+)
 from pipeline.check import PRICED, workbook_boxes
-from pipeline.intake import quality_labels, whole_cells
-from pipeline.operations import Operations, Pending, Split, citations, masked, part, planner_refs, require, split_record
+from pipeline.intake import pictures, quality_labels, whole_cells
+from pipeline.operations import Operations, Split, citations, masked, part, planner_refs, require
 from pipeline.read import (
-    BATCH,
-    CALCULATED,
-    EXPERIMENT,
-    FAST_MODEL,
-    FAST_OUT,
-    FORM_KINDS,
-    FORM_SCOPE,
-    FRAME,
-    LIST,
+    LIST_OUT,
     LIST_PAGES,
-    POSTS,
-    SOME,
-    TALLY,
-    TASK,
-    WHOLE,
     Batch,
     Page,
     Reader,
@@ -37,21 +35,55 @@ from pipeline.read import (
     tender_lines,
 )
 
-# An image can reserve a full input window. All generation, including long forms, shares this one pool.
-CONCURRENT = 4
-FAST_CONCURRENT = 8
-RULES = ("Du är en erfaren svensk elkalkylator. Svara på svenska med ett JSON-objekt enligt svarsschemat. "
-         "Använd inte kolon i egna id eller postnummer.\n"
-         + TASK.split("\n\n", 1)[1].replace(" (inom en rad)", ""))
-EXTRACT = (BATCH[1][BATCH[1].index("krav är"):].replace(" (inom en rad)", "") +
-           """
-Håll olika platser, mängder, ansvar, leveranser och arbeten isär. Bevara alla källställen.
-I sidor anges även summary (kort sammanfattning) och form (true om sidan ingår i en blankett att besvara).
-docs har ett objekt per dokument här. Ange id, namn, kortnamn, grupp, typ, relevans, ritningsuppgifter för
-ritningar och pages med p och summary för varje visad sida, inga andra. Läs bilderna och tabellerna också.
-Skriv ritningarnas och tabellernas antal separat i tallies med källorna, vad och hur du räknat, posts tom.
-src anger just antalet i text, annars null. guide citerar att ritningen endast vägleder, annars null.""")
-FORM = FORM_SCOPE + """Ange section som rubriken över fältet, label som ledtexten och unit som enheten som står
+CONCURRENT = 8    # an image can reserve a full input window, and all generation, long forms too, shares this one pool
+_ROLE = """\
+Du är en erfaren svensk elkalkylator. Svara på svenska med ett JSON-objekt enligt svarsschemat. Använd inte kolon i \
+egna id eller postnummer.
+Regler:
+- Endast timmar. Inga priser någonstans.
+"""
+_CITING = """\
+- Varje post, flagga och krav som bygger på handlingarna har refs: d = dokument-id, p = sida, q = ordagrant
+  citat kopierat exakt ur den sidans text. Hitta aldrig på ett citat. En post som kommer ur din
+  erfarenhet och inte ur texten har refs [], lvl 'A' och en basis som säger varför den behövs.
+- Varje ref har q. Koden visar bara citat: en ref utan q (bara sym, r eller sida) tas bort. På en ritning,
+  citera texten som står där, till exempel en beteckning eller en rumstext.
+"""
+_COUNTING = """\
+- Mängder: angivna mängder som angivna (lvl 'B'). Räknade ur ritning eller tabell: lvl 'R'. Allt du antar får
+  lvl 'A', estimate {q, lo, hi, basis} och en note om vad platsbesök eller beställaren måste bekräfta.
+- Ritningar: för varje ritningssida finns en etikettlista (etikett: antal, och varje träffs läge i procent av
+  sidan, x från vänster och y uppifrån). Koden har bara räknat identiska textsträngar. Du avgör vilka etiketter
+  som är beteckningar, vilka träffar som hör till en teckenförklaring eller rubrik (de ligger samlade på ett
+  ställe), och om samma rum är ritat på två blad. Redovisa antal per beteckning och blad i tables, med både
+  rått och korrigerat antal när du har justerat, och säg hur du fick fram antalet.
+- Om två källor ger olika uppgift: behåll båda och flagga det (kind 'motstrid') med en ref för varje sida.
+- Timmar per enhet (t): din bästa yrkesmässiga bedömning med basis. Ange ATL- eller Sektionsdata-kod bara
+  om du är säker; hitta inte på koder.
+- Flaggor: det som saknas, går isär eller är en risk, inom ett dokument eller mellan dokument.
+- Material: poster och products ska täcka det installatören måste köpa, med mängd.
+- Dokument markerade 'ej läst' (t.ex. DWG) har du inte sett. Säg det där det påverkar.
+"""
+RULES = _ROLE + _CITING + _COUNTING
+# What the instructions say a request holds.
+SOME = ("Nedan finns sidor ur ett förfrågningsunderlag så som det kom in:\n"
+        "varje dokument med id (D1, D2 ...), text per sida, och PDF-filerna bifogade så att du också kan se sidorna.")
+CALCULATED = ("Nedan finns kalkylen som har byggts ur ett förfrågningsunderlag (KALKYL), men ingen sida ur "
+              "underlaget.\nEtt citat i en ref måste därför vara ett som redan står i kalkylen, kopierat exakt med "
+              "samma d och p.")
+# A form's fields are not in the list, which holds what the tender puts on the electrical contractor. On a table each
+# cell to fill in is a field, as an estimator prices each area (#199): asked for "en ruta eller rad", three asks gave a
+# price table of 17 rows with up to 7 areas a row 17, 12 and 24 fields.
+FORM = """\
+form är fälten i anbudsformuläret som står på dessa sidor. Ett anbudsformulär är en blankett i underlaget som \
+anbudsgivaren ska fylla i och lämna med anbudet, till exempel ett anbudsformulär, en prisbilaga eller en à-prislista \
+med tomma rutor. Har dessa sidor ingen sådan blankett, är form []. Ett fält är en ruta eller linje där anbudsgivaren \
+ska skriva något: ett belopp, ett antal, en uppgift, ett Ja eller en underskrift. I en tabell är varje ruta som \
+anbudsgivaren ska fylla i ett eget fält: en rad med flera sådana rutor är ett fält per ruta, inte ett fält. Står \
+flera ledtexter i samma ruta, till exempel namn, adress och telefon, är varje ledtext ett eget fält. Ta med varje \
+fält i blanketten i den ordning det står, också fält för andra yrken än el. Text som bara förklarar eller ställer ett \
+villkor, utan en ruta att fylla i, är inget fält.
+Ange section som rubriken över fältet, label som ledtexten och unit som enheten som står
 vid fältet eller en tom sträng om enhet saknas. Citera ledtexten i refs. När en tabellrad har flera svarsrutor
 är label "radens ledtext – kolumnens ledtext". Ge två separata citat i refs, först radens ledtext och sedan
 kolumnens ledtext. Välj rätt förekomst med radnumren även när samma ledtext återkommer.
@@ -59,7 +91,13 @@ Varje citat har d, p, line, endLine och q enligt källreglerna. Kopiera q ur den
 Sätt answer till null eller ange value och refs med citat ur underlaget som visar just det svaret.
 Om dokumentet inte har några svarsfält, ange form som [] och förklara varför i noForm. Annars utelämna noForm.
 Välj kind enligt följande.
-""" + FORM_KINDS
+price: ett belopp eller ett pris i kronor.
+pct: en procentsats.
+number: ett antal, till exempel veckor.
+text: allt annat, till exempel en uppgift i ord, ett namn, ett datum, ett Ja eller en underskrift.
+answer sätts bara när underlaget självt anger det som ska stå i fältet, med ett citat där det står. Ett pris, en \
+procentsats, anbudsgivarens egna uppgifter, ett intygande och en underskrift fyller anbudsgivaren i själv: då är \
+answer null."""
 WORKBOOK = """
 ARBETSBOK visar bladens fysiska layout. Läs hela blanketten. Ange ett fält för varje efterfrågad inmatning,
 även villkorade och förifyllda svar, upprepningar och enstaka rutor utanför tabellen. Uteslut beräknade, fasta
@@ -72,31 +110,64 @@ läge är ingen svarsruta. Läs alla blad i ordning. Utgå från bladets index, 
 cell är svarsrutans adress, med bladets ordningsnummer från 1 (räkna även dolda blad), ! och Excel-adressen
 med versaler, till exempel 2!C7. Ange den en gång. Citera ledtexten eller rad- och kolumnrubriken i refs
 från den numrerade texten, även när svarsrutan är tom och ligger i en annan cell."""
-OUTLINE = FRAME[1].replace('{"all": [...], "sections": {sektionens k: [...]}}',
-                           '{"all": [...], "sections": [{"k": sektionens k, "pages": [...]}]}')
-PLAN_RULES = """
+# The plan names every post, so the sections, asked side by side, cannot both write the same work. It writes the figures
+# more than one section uses in the table shared: three tries of one section's posts assumed a length the tender does
+# not state as 4,500, 4,800 and 3,800 m, each section alone (#198). It sees no page, and cites a checked source by its
+# number, so its instructions leave out the rules for quoting.
+PLAN_HEAD = _ROLE + _COUNTING + "Nedan finns kontrollerade krav, råd, antal och sidsammanfattningar."
+PLAN = """\
+Listan över vad underlaget kräver finns nedan (KRAV), varje rad med sitt id. Bygg kalkylen ur den. Svara nu ENDAST \
+med nycklarna: meta, overview, sections, tables, crew, fill, outline, aside, pages, tallyPlan. Sektionerna ska \
+tillsammans täcka hela kalkylen. outline är dispositionen: en lista med alla kalkylens poster som {nr, sec, name, \
+krav}, numrerade sektion.löpnummer (1.1, 1.2 ...), där krav är id för de rader i KRAV som posten tar. Varje arbete \
+och varje material står i exakt en post, och allmänna poster (etablering, arbetsledning, dokumentation) står en gång. \
+Rader i KRAV som ställer samma krav, också när de citerar olika sidor eller dokument, tas av samma post. Varje rad i \
+KRAV av slaget arbete eller material tas av en post, eller står i aside som {id, why}, där why säger varför ingen \
+post i kalkylen tar den. Posternas mängder, tider och källor skrivs i nästa steg. En av tabellerna i tables har id \
+"shared" och kolumnerna uppgift, värde (ett tal), enhet och grund: de uppgifter som fler än en sektion använder, och \
+de som underlaget inte anger och som en post annars skulle gissa, till exempel en längd. Varje rad har lvl B när \
+underlaget anger uppgiften, R när du har räknat fram den och A när du antar den, refs till källorna och posts med nr \
+för de poster som använder den. En antagen uppgift säger i grund vad den är framräknad ur. pages är {"all": [...], \
+"sections": [{"k": sektionens k, "pages": [...]}]}, där varje lista är [{"d": dokument-id, "p": [sidnummer]}].
+Skriv en kort men fullständig ram. Håll namn och förklaringar korta. Ta med alla arbeten och material.
+Skriv bara id som behövs för kopplingen. Upprepa inte oprissatta informationsrader i aside.
+Du får inga originalsidor här. Ange i tabellradens refs en lista av heltal och i fill.src ett heltal.
+Välj bara cite från källorna i KRAV och ANTAL som styrker just uppgiften. Skriv inte om citaten.
+field och rowContext ger bara sammanhang. Använd aldrig radnummer eller ANTAL-index som cite. Sammanfattningarna i \
+SIDOR hjälper dig att välja sidor men är inga citat.
+Ange i pages.sections endast de extra sidor varje sektion behöver. Alla sidor som sektionens krav citerar
+följer redan med, liksom de som citeras av tabellrader kopplade till dess poster. Ange därför alltid vilka
+poster som använder respektive tabellrad. Sätt pages.all till [] om ingen extra sida är nödvändig för precis
+varje sektion. Begränsa annars pages.all till just de sidorna. Undvik att upprepa sidnummer.
 RÅD är förslag, aldrig beslut. Bedöm varje åtagande utifrån källorna, även vid oenighet om pris eller dubbletter.
 Behåll alla id. Gruppera bara samma åtagande i samma omfattning. Lägg varje id i högst en post eller i aside.
 I tabellen shared använder du kolumnnycklarna what, value (tal), unit och basis. För antaganden anger du även lo
 och hi som tal. Koppla varje rad till posterna som använder den via posts. Ange ett eget id per rad.
 Skriv sektionerna i beräkningsordning. Procentsatser får bara bygga på föregående poster och sektioner.
 Ange pages.sections en gång för varje sektion, även när dess lista är tom."""
-PLAN = OUTLINE + """
-locations i KRAV visar var källorna finns. Hämta ordagranna citat från de numrerade sidorna.""" + PLAN_RULES
-COPY_SOURCES = """Kopiera endast kontrollerade källor från KRAV och ANTAL.
-Behåll d, p, line, endLine och q exakt."""
-SELECT_SOURCES = """Ange i tabellradens refs en lista av heltal och i fill.src ett heltal.
-Välj bara cite från källorna i KRAV och ANTAL som styrker just uppgiften. Skriv inte om citaten.
-field och rowContext ger bara sammanhang. Använd aldrig radnummer eller ANTAL-index som cite."""
-FAST_PLAN = OUTLINE.split(" Under sections står", 1)[0] + f"""
-Skriv en kort men fullständig ram. Håll namn och förklaringar korta. Ta med alla arbeten och material.
-Skriv bara id som behövs för kopplingen. Upprepa inte oprissatta informationsrader i aside.
-Du får inga originalsidor här. {COPY_SOURCES} Sammanfattningarna i SIDOR hjälper dig att välja sidor men är inga citat.
-Ange i pages.sections endast de extra sidor varje sektion behöver. Alla sidor som sektionens krav citerar
-följer redan med, liksom de som citeras av tabellrader kopplade till dess poster. Ange därför alltid vilka
-poster som använder respektive tabellrad. Sätt pages.all till [] om ingen extra sida är nödvändig för precis
-varje sektion. Begränsa annars pages.all till just de sidorna. Undvik att upprepa sidnummer.""" + PLAN_RULES
-SECTION = (POSTS[1].replace('{{"posts": [...]}}', "posts, products och tallies") + """
+PLAN_VARIANTS = """
+rowContext visar omgivande tabelltext för att hålla isär varianter. Citera bara refs.
+Räkna inte tabellrader som antal och anta inte vem som levererar."""
+PLAN_TALLIES = """
+Ange i tallyPlan hur ANTAL bör fördelas. Samla index med samma användning i indices, varje index högst en gång.
+Ange antingen berörda postnummer i posts och tom why eller tomma posts och ett kort källgrundat skäl i why.
+Ange use som price för prisgrund, option för tillval, other för annans del, background för rena bakgrundsmått
+eller open för oklar användning.
+Om field visar ett rent bakgrundsmått utan direkt eller indirekt betydelse för arbete eller inköp, kopiera
+hela första raden i field.q till referenceOnly och motivera i why. Utelämna referenceOnly för alla andra antal,
+även vid tvekan, alternativ eller annans leverans. Håll isär uppgift om mått och vad som styr mängd eller pris.
+Utelämna osäkra kopplingar. Gissa inte. Skilj leverans från montage och delmängder från totaler.
+För summerade mängder, namnge posten med arbetsmoment, vara och utförande i den ordningen, ordagrant ur källan."""
+# src is the one line that states a count. Any quote that held the digits was too weak: a count of risers quoted the
+# risers' labels. The line may state it in words: asked for the line that prints the digits, a reading left 10 of 20
+# right counts assumed. guide is the line that calls the drawings a guide: on a school with such a line, four of six
+# sensor counts read as counted with nothing saying so. The first wording gave the design stage in a title block.
+SECTION = """\
+Ramen från förra steget finns nedan (RAM), med listan över vad underlaget kräver (krav). Svara nu ENDAST med posts, \
+products och tallies för sektion {k}: {name}. Skriv exakt de poster som outline listar för sektionen, med samma nr, \
+name och krav, och låt varje post täcka det som raderna den tar kräver. Lägg inte till och ta inte bort poster; \
+övriga sektioner skrivs parallellt av andra efter samma outline. Ge varje post en mängd (q) och en tid per enhet (t). \
+En uppgift som står i tabellen shared i RAM tar du som tabellen anger den.
 Skriv inköpslistan i products för enbart dina poster, en rad per artikel, med antal, enhet, unikt id och postnummer.
 Arbete är ingen artikel. Ange enr endast när en citerad rad skriver artikelns E-nummer.
 Skriv alltid krav på varje post, exakt samma id som i outline, även [] för en allmän post. Ange pctOf enbart när
@@ -106,11 +177,29 @@ shared, skriv enbart radens exakta id i basis och förklara eventuella omräknin
 ett intervall och en grund i estimate. Motivera antagna procentsatser i basis och nolltid eller nollmängd i note.
 Koppla en gemensam inköpsrad till alla poster den täcker. Skriv antalen i tallies för dina poster. När du använder
 ett antal från RAM oförändrat, behåll what, n, src, refs och guide och ange vilka poster som använder det.
-""" + TALLY[1].split("bygger på. ", 1)[1].replace(" (inom en rad)", ""))
-LEGACY_PURCHASES = (
-    "\nAnge i materialIds på varje inköpsrad exakt vilka materialkrav i radens poster som den täcker, annars []."
-    "\nHåll isär eget inköp, montage och det som någon annan levererar. "
-    "Dela upp på typ när mängder eller ansvar skiljer sig.")
+Ta med antalet av varje sak som underlaget nämner för arbetet, till exempel lägenheter, lokaler, allmänna utrymmen, \
+rum av varje slag, stammar, etapper, apparater och uppsättningar av handlingar, också när underlaget inte anger \
+antalet. Varje rad är {"what": vad som räknas, "n": antalet som ett tal, eller null när det inte går att få fram, \
+"how": hur antalet fås fram, "src": raden där underlaget anger just detta antal, eller null, "refs": [det du räknade \
+eller det antalet bygger på], "posts": nr för posterna som bygger på antalet, "guide": raden där underlaget i ord \
+säger att ritningen som du räknade antalet på bara är en vägledning, eller null; ritningens skede eller status i \
+ritningshuvudet säger inte det}. src, guide och varje ref är {"d": dokument-id, "p": sida, "q": ordagrant citat \
+kopierat exakt ur den sidans text}. Har du räknat, säg i how vad du räknade och på vilka sidor. Säg i how om du har \
+lämnat något som står där utanför räkningen och varför, och om två ställen ger olika antal, med båda. Underlaget \
+anger ett antal också med ord: i singular ("en lägenhet", "nytt elskåp", ett rum som rumsbeskrivningen tar upp en \
+gång) och som ett per rum eller lägenhet ("1 st per badrum") när antalet rum eller lägenheter står i underlaget; ge \
+då den raden som src. src är null bara när du räknade antalet på en ritning, när du antog det och när två ställen ger \
+olika antal. Koden visar ett antal som angivet när src anger det, som räknat när koden själv räknar etiketterna som \
+refs citerar på ritningen och får samma antal, och annars som antaget, för beställaren eller platsbesöket att \
+bekräfta."""
+QUANTITIES = """
+I RAM visar targets föreslagna poster för varje antal. Tom lista betyder endast sammanhang.
+Pröva förslagen mot källorna. För en summa, behåll varje ingående antal och kontrollantal i tallies.
+Ange part på var och en med index från RAM och role add för en egen del på en avgränsad plats, check för en
+kontrollsumma över exakt samma platser, other för annans del, open vid osäkerhet. Addera bara add, aldrig en total.
+Kopiera arbetsmoment (action), vara (item), utförande (spec), enhet (unit) och plats (location) ur samma src.
+Använd tom sträng om uppgift saknas. Kontrollera ansvar och överlapp. Dra inte av en leverans från montageantalet.
+För säker summa av angivna antal, använd R och kopiera alla delarnas och kontrollernas src till postens qtyRefs."""
 PURCHASES = """
 Bedöm eget montage och egen leverans var för sig (ja, nej eller oklart). Redovisa båda i postens note vid delat
 eller oklart ansvar. Ett montagekrav eller antal styrker inte ett inköp. Ta bara med egna inköp i products.
@@ -118,6 +207,14 @@ eligibleMaterialIds i RAM visar valbara materialkrav per postnummer. Välj bara 
 som just artikeln täcker. Ange varje id en gång i materialIds. Kopiera en exakt ref per valt krav till artikelns
 refs. Välj en källa som skiljer kravet från andra materialkrav. En gemensam rubrik räcker inte.
 Ange materialIds som [] om inget krav styrks. Dela upp artiklarna efter typ, mängd och ansvar."""
+ESTIMATES = """
+Ange grund och ett motiverat intervall med olika gränser vid antagen mängd, även om en osäker räkning ligger bakom.
+Ange även estimate på varje antagen inköpsrad med samma q som på raden, lo, hi och en konkret grund i basis.
+Ange bara intervall som går att motivera. Hitta inte på gränser.
+Om du saknar underlag för en bedömning, använd SM med q null och förklara vad som behöver kontrolleras."""
+VARIANTS = """
+Stäm av varje variant i rowContext mot originalet. Ange artikel, prestanda och tillbehör per typ i products
+där inköpet ingår. Citera rätt celler ur originalet. Kontrollera antal och leveransansvar separat."""
 REVIEW = """Granska avtalsvillkoren, riskerna, det som saknas och det som går isär mot ramen och de kontrollerade
 kraven. Sektionerna räknas parallellt. Skriv flags och checklist. Hänvisa bara till nummer i outline.
 Ange två separata källställen vid motstrid. Ange med i checklistan bara när du kan hänvisa till en post."""
@@ -138,12 +235,12 @@ def groups(data: dict) -> list[Batch]:
     return [g for g in parts if g[0][0] not in singles] + list(packed)
 
 
-def numbered_intake(data: dict, lines: dict, mask: bool, *, quality: bool = False) -> dict:
+def numbered_intake(data: dict, lines: dict) -> dict:
     """One line number per displayed box, including separate cells on the same spreadsheet row."""
     def page(boxes: list, p: dict) -> dict:
         text = "\n".join(b[4] for b in boxes[p["p"] - 1])
         out = {**p, "text": evidence.numbered(text)}
-        if quality and f["kind"] == "pdf" and p.get("labels"):
+        if f["kind"] == "pdf" and p.get("labels"):
             out["labels"] = quality_labels(p, boxes[p["p"] - 1], p["labels"])
         out.pop("private_numbers", None)
         out.pop("whole_cells", None)
@@ -157,7 +254,7 @@ def numbered_intake(data: dict, lines: dict, mask: bool, *, quality: bool = Fals
     files = []
     for f in data["files"]:
         original = workbook.indexed_lines(f, lines.get(f.get("id"), []))
-        visible = workbook_boxes(original) if mask or f["kind"] == "xlsx" else original
+        visible = workbook_boxes(original) if f["kind"] == "xlsx" else original
         files.append({**f, "name": masked(f["name"]), "pages": [page(visible, p) for p in f.get("pages") or []]})
     return {**data, "files": files}
 
@@ -212,8 +309,7 @@ def check_group(answer: dict, batch: Batch) -> None:
         text = row["text"]
         require(text.strip(), "blank requirement")
         row["text"] = masked(text)
-        require(max(len(text.encode()), len(row["text"].encode())) <= decisions.MAX_EMBED_BYTES,
-                "demand exceeds the embedding input limit")
+        require(max(len(text.encode()), len(row["text"].encode())) <= decisions.MAX_TEXT, "demand is too long")
         # A single pair must fit even if both rows are this large, including escaped evidence and question.
         context = json.dumps({"text": row["text"], "refs": row["refs"]}, ensure_ascii=False, separators=(",", ":"))
         require(2 * len(json.dumps(context).encode()) + 1024 <= decisions.MAX_BYTES,
@@ -272,7 +368,7 @@ def check_links(answer: dict, numbers: set[str]) -> None:
                     require((q is None) == (item["lvl"] == "SM"), "missing product quantity must be marked SM")
 
 
-def check_section(answer: dict, frame: dict, key: str, *, material_ids: set[str] | None = None) -> None:
+def check_section(answer: dict, frame: dict, key: str, material_ids: set[str]) -> None:
     outline = [o for o in frame["outline"] if o["sec"] == key]
     expected = {o["nr"]: o for o in outline}
     require(ids(answer["posts"], "nr") == expected.keys(), "missing or extra post")
@@ -314,37 +410,24 @@ def check_section(answer: dict, frame: dict, key: str, *, material_ids: set[str]
             else:
                 estimate.update(q=q, lo=q, hi=q)
         prior.add(post["nr"])
-    closing.validate_section(answer, frame, key, material_ids=material_ids)
+    closing.validate_section(answer, frame, key, material_ids)
 
 
-def extract(ops: Operations, index: int, batch: Batch, settings: dict, branch: str = "", offset: int = 1) -> list:
+def extract(ops: Operations, index: int, batch: Batch, branch: str = "", offset: int = 1) -> list:
     step = f"list-{index}{branch}"
-    task, instruction = "extract", EXTRACT
-    extra, reused, ref = [], frozenset(), None
-    table, marks = [], []
-    if settings.get("fast"):
-        from pipeline import fast_extract
-        task = fast_extract.task(batch, ops.reader.intake)
-        quality = settings.get("quality") is True
-        current = quality
-        reader = ops.reader
-        if quality and (reader.stored or reader.only not in (None, step)):
-            # A stored list, including its split parents, keeps the original instructions and quote rules.
-            if step in reader.found:
-                current = fast_extract.copied_markers(load(reader.found[step])["request"])
-            elif (marker := reader.run / "splits" / f"{step}.json").is_file():
-                current = fast_extract.copied_markers(split_record(reader.run, step, load(marker))["request"])
-        instruction = fast_extract.instruction(task, EXTRACT, quality=quality)
-        if quality and task == "drawing":
-            instruction += fast_extract.drawing_hint(batch, ops.reader.intake, ops.lines, current=current, marks=marks)
-        elif quality and (table := fast_extract.table_rows(batch, ops.reader.intake, ops.lines)):
-            instruction += fast_extract.row_hint(table)
-        if quality and (ref := fast_extract.page_break(batch, ops.reader.intake, ops.lines)):
-            edge = {"refs": [ref]}
-            extra, reused = [part("SIDBYTE", edge)], citations(edge)
-            instruction += fast_extract.PAGE_BREAK
-        if current:
-            instruction += fast_extract.STATE_CHANGES + fast_extract.LINE_MARKERS
+    intake = ops.reader.intake
+    task = fast_extract.task(batch, intake)
+    instruction = fast_extract.instruction(task)
+    extra, reused, marks, table = [], frozenset(), [], []
+    if task == "drawing":
+        instruction += fast_extract.drawing_hint(batch, intake, ops.lines, marks)
+    elif table := fast_extract.table_rows(batch, intake, ops.lines):
+        instruction += fast_extract.row_hint(table)
+    if ref := fast_extract.page_break(batch, intake, ops.lines):
+        edge = {"refs": [ref]}
+        extra, reused = [part("SIDBYTE", edge)], citations(edge)
+        instruction += fast_extract.PAGE_BREAK
+    instruction += fast_extract.STATE_CHANGES + fast_extract.LINE_MARKERS
 
     def verify(answer):
         check_group(answer, batch)
@@ -359,30 +442,22 @@ def extract(ops: Operations, index: int, batch: Batch, settings: dict, branch: s
     try:
         answer = ops.generate(16 * index + offset, step, task, RULES + SOME,
                               f"Läs endast {named(batch)}. " + instruction, frozenset(batch), extra, (),
-                              verify, reused=reused, table=table, thinking=settings["extract_thinking"],
-                              limit=LIST["max_out"], split=len(batch) > 1)
-        if marks:
-            reviews = fast_extract.drawing_reviews(marks, answer, ops.lines)
-            with ops.reader.lock:
-                ops.drawing_reviews.update(reviews)
+                              verify, reused=reused, table=table, limit=LIST_OUT, split=len(batch) > 1)
+        reviews = fast_extract.drawing_reviews(marks, answer, ops.lines)
+        with ops.reader.lock:
+            ops.drawing_reviews.update(reviews)
         return [(step, answer)]
     except Split:
         middle = len(batch) // 2
-        if (target := ops.reader.only) and target.startswith("list-"):
-            if target.startswith(step + "-a"):
-                return extract(ops, index, batch[:middle], settings, branch + "-a", offset * 2)
-            if target.startswith(step + "-b"):
-                return extract(ops, index, batch[middle:], settings, branch + "-b", offset * 2 + 1)
-            return []
-        return (extract(ops, index, batch[:middle], settings, branch + "-a", offset * 2)
-                + extract(ops, index, batch[middle:], settings, branch + "-b", offset * 2 + 1))
+        return (extract(ops, index, batch[:middle], branch + "-a", offset * 2)
+                + extract(ops, index, batch[middle:], branch + "-b", offset * 2 + 1))
 
 
 def form_layout(ops: Operations, doc: str, step: str) -> dict:
     reader = ops.reader
     if not (file := ops.workbooks.get(doc)):
         return {}
-    if reader.stored or ((reader.plan or reader.only not in (None, step)) and step in reader.found):
+    if reader.stored:
         if step not in reader.found:
             raise Stop("record", f"{step}: missing workbook record")
         parts = load(reader.found[step])["request"]["contents"][0]["parts"]
@@ -399,7 +474,7 @@ def form_layout(ops: Operations, doc: str, step: str) -> dict:
     return layout
 
 
-def form(ops: Operations, doc: str, index: int, take: tuple, limit: int, layout: dict) -> dict:
+def form(ops: Operations, doc: str, index: int, take: tuple, layout: dict) -> dict:
     pages = frozenset(p for p in ops.reader.pages if p[0] == doc)
 
     def verify(answer):
@@ -423,7 +498,7 @@ def form(ops: Operations, doc: str, index: int, take: tuple, limit: int, layout:
                           "kolumn och förekomst för varje fält, även vid upprepningar.")
     extra = [part("ARBETSBOK", layout)] if layout else []
     response = ops.generate(4_000_000 + index, f"form-{index}", "form", RULES + SOME, instruction, pages, extra,
-                            take, verify, limit=limit)
+                            take, verify)
     prior = response.pop("prior_form", None)
     if layout and prior and "noForm" not in prior and not response.get("questions"):
         response["form"], response["recovered"] = workbook.recover_text(
@@ -476,7 +551,7 @@ def without_low_rates(posts: list) -> list:
 
 
 def sections(ops: Operations, pool: ThreadPoolExecutor, frame: dict, rows: list, lists: tuple, tallies: list,
-             routes: dict | None = None) -> dict:
+             routes: dict) -> dict:
     if not frame["outline"]:
         return {"krav": rows, **frame, **{k: [] for k in ("posts", "tallies", "products", "flags", "checklist")}}
     pages = frame["pages"]
@@ -493,10 +568,8 @@ def sections(ops: Operations, pool: ThreadPoolExecutor, frame: dict, rows: list,
             check_links({k: v for k, v in answer.items() if k != "tallyReview"}, numbers)
             closing.validate_contradictions(answer["flags"], ops.lines)
 
-        shown, instruction = context, REVIEW
-        if routes is not None:
-            instruction += CONTEXT
-        if routes is not None and (pending := measurements.review_inputs(routes, tallies)):
+        shown, instruction = context, REVIEW + CONTEXT
+        if pending := measurements.review_inputs(routes, tallies):
             shown = dict(context, unassigned=pending)
             instruction += """
 Pröva varje index i unassigned mot omfattning, krav och enheter. Ange use i tallyReview som price för prisgrund,
@@ -514,62 +587,25 @@ första raden i field.q till referenceOnly. Vid minsta tvekan, alternativ eller 
         selected = [r for r in rows if r["id"] in mine]
         # All checked table rows still travel in RAM. Only their original pages are scoped by post links.
         own = {o["nr"] for o in outline}
-        tables = [r for r in table_rows if not ops.reader.fast or not r["posts"] or not own.isdisjoint(r["posts"])]
+        tables = [r for r in table_rows if not r["posts"] or not own.isdisjoint(r["posts"])]
         shown = pages_of(pages["sections"][k]) | common | quoted(selected) | quoted(tables)
         shown |= {originals[p] for p in shown if p in originals}
-        scoped = (routing.for_section(routes, tallies, k, own, shown) if routes is not None
-                  else [t for t in tallies if any(r[:2] in shown for r in citations(t))])
-        ram = {"krav": selected, **frame, "tallies": scoped}
-        material_ids = None
-        instruction = SECTION.replace("{k}", k).replace("{name}", name)
-        if ops.quality:
-            material_ids = {r["id"] for r in selected if r["cat"] == "material" and r["refs"]}
-            instruction += CONTEXT + """
-I RAM visar targets föreslagna poster för varje antal. Tom lista betyder endast sammanhang.
-Pröva förslagen mot källorna. För en summa, behåll varje ingående antal och kontrollantal i tallies.
-Ange part på var och en med index från RAM och role add för en egen del på en avgränsad plats, check för en
-kontrollsumma över exakt samma platser, other för annans del, open vid osäkerhet. Addera bara add, aldrig en total.
-Kopiera arbetsmoment (action), vara (item), utförande (spec), enhet (unit) och plats (location) ur samma src.
-Använd tom sträng om uppgift saknas. Kontrollera ansvar och överlapp. Dra inte av en leverans från montageantalet.
-För säker summa av angivna antal, använd R och kopiera alla delarnas och kontrollernas src till postens qtyRefs."""
-            estimates = """
-Ange grund och ett motiverat intervall med olika gränser vid antagen mängd, även om en osäker räkning ligger bakom.
-Ange även estimate på varje antagen inköpsrad med samma q som på raden, lo, hi och en konkret grund i basis.
-Ange bara intervall som går att motivera. Hitta inte på gränser.
-Om du saknar underlag för en bedömning, använd SM med q null och förklara vad som behöver kontrolleras."""
-            if any("rowContext" in r for r in selected):
-                estimates += """
-Stäm av varje variant i rowContext mot originalet. Ange artikel, prestanda och tillbehör per typ i products
-där inköpet ingår. Citera rätt celler ur originalet. Kontrollera antal och leveransansvar separat."""
-            # Rebuild both old parts independently. Never reuse saved instructions or relax section validation.
-            legacy = False
-            if ops.reader.stored and (path := ops.reader.found.get("posts-" + k)):
-                prior = load(path)["request"]["contents"][0]["parts"]
-                legacy = prior[-2:] == [part("RAM", ram, ops.workbooks),
-                                        {"text": instruction + LEGACY_PURCHASES + estimates}]
-            if not legacy:
-                ram["eligibleMaterialIds"] = {o["nr"]: [rid for rid in o["krav"] if rid in material_ids]
-                                              for o in outline}
-            instruction += (LEGACY_PURCHASES if legacy else PURCHASES) + estimates
+        scoped = routing.for_section(routes, tallies, k, own, shown)
+        material_ids = {r["id"] for r in selected if r["cat"] == "material" and r["refs"]}
+        ram = {"krav": selected, **frame, "tallies": scoped, "eligibleMaterialIds": {
+            o["nr"]: [rid for rid in o["krav"] if rid in material_ids] for o in outline}}
+        instruction = SECTION.replace("{k}", k).replace("{name}", name) + CONTEXT + QUANTITIES + PURCHASES + ESTIMATES
+        if any("rowContext" in r for r in selected):
+            instruction += VARIANTS
         return ops.generate(6_000_001 + i, "posts-" + k, "posts", RULES + SOME,
                             instruction, shown, [part("RAM", ram, ops.workbooks)], takes,
-                            lambda a: check_section(a, frame, k, material_ids=material_ids),
+                            lambda a: check_section(a, frame, k, material_ids),
                             section=name, reused=citations(ram),
-                            correct=lambda a: {"links": gone} if (gone := drop_links(a, frame, material_ids or set()))
-                            else None)
+                            correct=lambda a: {"links": gone} if (gone := drop_links(a, frame, material_ids)) else None)
 
-    if ops.reader.only == "review":
-        review()
-    if ops.reader.only and ops.reader.only.startswith("posts-"):
-        for i, section in enumerate(frame["sections"]):
-            if ops.reader.only == "posts-" + section["k"]:
-                posts(i, section)
-        raise Stop("only", f"no section for {ops.reader.only}")
     reviewed = pool.submit(review)
-    order = list(range(len(frame["sections"])))
-    if ops.reader.fast and not (ops.reader.only or ops.reader.plan or ops.reader.stored):
-        sizes = Counter(o["sec"] for o in frame["outline"])
-        order.sort(key=lambda i: -sizes[frame["sections"][i]["k"]])
+    sizes = Counter(o["sec"] for o in frame["outline"])
+    order = sorted(range(len(frame["sections"])), key=lambda i: -sizes[frame["sections"][i]["k"]])
     jobs = {i: pool.submit(posts, i, frame["sections"][i]) for i in order}
     replies = [jobs[i].result() for i in range(len(jobs))]
     draft = {**context, **reviewed.result()}
@@ -614,24 +650,17 @@ def reconcile(ops: Operations, draft: dict, issues: list) -> None:
         draft[key].extend(result.get(key, ()))
 
 
-def list_results(ops: Operations, settings: dict, pool: ThreadPoolExecutor, parts: list[Batch]):
-    reader = ops.reader
-    if not reader.fast or reader.stored or reader.plan or reader.only:
-        jobs = {pool.submit(extract, ops, i, batch, settings): i for i, batch in enumerate(parts, 1)}
-        for job in as_completed(jobs):
-            yield jobs[job], job.result()
-        return
-
+def list_results(ops: Operations, pool: ThreadPoolExecutor, parts: list[Batch]):
     # A drawing can have little text and still require a detailed count. Budget it like a dense page.
-    pages = {(f["id"], p["p"]): p for f in reader.intake["files"] for p in f["pages"]}
+    pages = {(f["id"], p["p"]): p for f in ops.reader.intake["files"] for p in f["pages"]}
     dense = max(len(p["text"]) for p in pages.values())
     weight = {key: dense if page.get("drawing") else len(page["text"]) for key, page in pages.items()}
     order = iter(sorted(enumerate(parts, 1), key=lambda item: -sum(weight[p] for p in item[1])))
     active = {}
     while True:
         # Don't queue the entire upload ahead of a newly confirmed form in this same pool.
-        for i, batch in islice(order, FAST_CONCURRENT - len(active)):
-            active[pool.submit(extract, ops, i, batch, settings)] = i
+        for i, batch in islice(order, CONCURRENT - len(active)):
+            active[pool.submit(extract, ops, i, batch)] = i
         if not active:
             return
         done, _ = wait(active, return_when=FIRST_COMPLETED)
@@ -640,69 +669,27 @@ def list_results(ops: Operations, settings: dict, pool: ThreadPoolExecutor, part
 
 
 def plan_frame(ops: Operations, rows: list, advice: dict, tallies: list, pages: list, every: frozenset[Page]):
-    selections = None
-    rules = RULES
-    if ops.reader.fast:
-        compact = [{k: r[k] for k in ("id", "cat", "text", "refs")} for r in rows]
-        summaries = [{k: p[k] for k in ("d", "p", "bild", "summary", "form")} for p in pages]
-        head = "Nedan finns kontrollerade krav, råd, antal och sidsammanfattningar."
-        instruction, shown, reused = FAST_PLAN, frozenset(), citations([compact, tallies])
-        if ops.quality:
-            tallies = [{**t, "index": i} for i, t in enumerate(tallies, 1)]
-            for entry, row in zip(compact, rows, strict=True):
-                if "rowContext" in row:
-                    entry["rowContext"] = row["rowContext"]
-            r = ops.reader
-            frozen = r.stored or r.only not in (None, "frame")
-            prior = load(r.found["frame"])["request"]["generationConfig"] if frozen and "frame" in r.found else {}
-            if prior.get("responseSchema") != evidence.schema("frame", quality=True, legacy_frame=True):
-                selections = planner_refs(compact, tallies, ops.workbooks)
-                rules = RULES[:RULES.index("- Varje post,")] + RULES[RULES.index("- Mängder:"):]
-                instruction = instruction.replace(COPY_SOURCES, SELECT_SOURCES)
-                instruction = instruction.replace("aside, pages.", "aside, pages, tallyPlan.")
-        given = [part("KRAV", compact, ops.workbooks), part("RÅD", advice), part("ANTAL", tallies, ops.workbooks),
-                 part("SIDOR", summaries)]
-        if ops.quality and any("rowContext" in r for r in compact):
-            instruction += """
-rowContext visar omgivande tabelltext för att hålla isär varianter. Citera bara refs.
-Räkna inte tabellrader som antal och anta inte vem som levererar."""
-        if ops.quality:
-            instruction += (CONTEXT if selections is None else "") + """
-Ange i tallyPlan hur ANTAL bör fördelas. Samla index med samma användning i indices, varje index högst en gång.
-Ange antingen berörda postnummer i posts och tom why eller tomma posts och ett kort källgrundat skäl i why.
-Ange use som price för prisgrund, option för tillval, other för annans del, background för rena bakgrundsmått
-eller open för oklar användning.
-Om field visar ett rent bakgrundsmått utan direkt eller indirekt betydelse för arbete eller inköp, kopiera
-hela första raden i field.q till referenceOnly och motivera i why. Utelämna referenceOnly för alla andra antal,
-även vid tvekan, alternativ eller annans leverans. Håll isär uppgift om mått och vad som styr mängd eller pris.
-Utelämna osäkra kopplingar. Gissa inte. Skilj leverans från montage och delmängder från totaler.
-För summerade mängder, namnge posten med arbetsmoment, vara och utförande i den ordningen, ordagrant ur källan."""
-    else:
-        # The original frame sees the originals. Pass locations instead of a second copy of long quotes.
-        compact = [{**{k: r[k] for k in ("id", "cat", "text")},
-                    "locations": [{k: ref[k] for k in ("d", "p", "line", "endLine")} for ref in r["refs"]]}
-                   for r in rows]
-        given = [part("KRAV", compact), part("RÅD", advice), part("ANTAL", tallies, ops.workbooks)]
-        head, instruction, shown, reused = WHOLE, PLAN, every, frozenset()
-    return ops.generate(5_000_000, "frame", "frame", rules + head, instruction, shown, given,
+    compact = [{**{k: r[k] for k in ("id", "cat", "text", "refs")},
+                **({"rowContext": r["rowContext"]} if "rowContext" in r else {})} for r in rows]
+    summaries = [{k: p[k] for k in ("d", "p", "bild", "summary", "form")} for p in pages]
+    reused = citations([compact, tallies])
+    tallies = [{**t, "index": i} for i, t in enumerate(tallies, 1)]
+    selections = planner_refs(compact, tallies, ops.workbooks)
+    given = [part("KRAV", compact, ops.workbooks), part("RÅD", advice), part("ANTAL", tallies, ops.workbooks),
+             part("SIDOR", summaries)]
+    instruction = PLAN + (PLAN_VARIANTS if any("rowContext" in r for r in compact) else "") + PLAN_TALLIES
+    return ops.generate(5_000_000, "frame", "frame", PLAN_HEAD, instruction, frozenset(), given,
                         (*ops.lists, *sorted(ops.decisions)), lambda a: check_frame(a, rows, every), reused=reused,
                         selections=selections,
                         correct=lambda a: {"sections": names} if (names := align_sections(a)) else None)
 
 
-def run_groups(ops: Operations, settings: dict, pool: ThreadPoolExecutor,
-               advisor: decisions.Advisor | None) -> dict:
+def run_groups(ops: Operations, pool: ThreadPoolExecutor) -> dict:
     reader = ops.reader
     parts = groups(reader.intake)
     every = frozenset(reader.pages)
     if not every or len(reader.pages) != len(every):
         raise Stop("incomplete", "expected distinct readable pages")
-    if reader.only and reader.only.startswith("list-"):
-        # A failed sibling cannot prevent targeting one exact split leaf. Never ask an implied child.
-        for i, batch in enumerate(parts, 1):
-            if reader.only == f"list-{i}" or reader.only.startswith(f"list-{i}-"):
-                extract(ops, i, batch, settings)
-        return {}
     completed, forms = {}, {}
     names = {f["id"]: f["name"] for f in reader.intake["files"] if "id" in f}
     documents = deque(dict.fromkeys(d for d, _ in reader.pages))
@@ -722,49 +709,23 @@ def run_groups(ops: Operations, settings: dict, pool: ThreadPoolExecutor,
             if not takes:
                 continue
             index = next(form_numbers)
-            step = f"form-{index}"
-            if reader.only and reader.only != step:
-                continue
-            layout = form_layout(ops, d, step)
-            if reader.only:
-                form(ops, d, index, takes, settings["form_limit"], layout)
-                return
-            forms[d] = pool.submit(form, ops, d, index, takes, settings["form_limit"], layout), layout
+            layout = form_layout(ops, d, f"form-{index}")
+            forms[d] = pool.submit(form, ops, d, index, takes, layout), layout
 
-    processed = 0
-    for i, result in list_results(ops, settings, pool, parts):
+    for i, result in list_results(ops, pool, parts):
         completed[i] = result
-        if reader.fast and not (reader.direct or reader.plan or reader.stored or reader.only):
-            ready_forms()
-        if advisor:
-            # Advisor starts embeddings only through the last contiguous group. Keep the same first source on replay.
-            for step, answer in result:
-                for row in answer["krav"]:
-                    ops.source(i, row["text"], step)
-            advisor.submit(i, [row for _, answer in result for row in answer["krav"]])
-        processed += len(parts[i - 1])
-        if not (reader.plan or reader.stored or reader.only):
-            # A managed checkpoint contains just this checked group. The durable run may already
-            # have other groups, completed in a different order by an earlier worker.
-            order = [i] if reader.direct else sorted(completed)
-            ordered = [a for j in order for _, a in completed[j]]
-            visible = [r for a in ordered for r in a["krav"] if r["refs"]]
-            counts = [t for a in ordered for t in a["tallies"]]
-            if not reader.direct:
-                preview.publish(reader.run, visible, processed, len(every), counts)
-            else:
-                read = dict(Counter(names[d] for d, _ in parts[i - 1]))
-                snapshot = preview.publish(reader.run, visible, len(parts[i - 1]), len(every), counts, group=(i, read))
-                if not snapshot:
-                    raise Stop("record", "could not save checked sources")
-                # Only wait for cited groups. In single-worker mode PDFium must not overlap a PDF cut.
-                with reader.lock:
-                    for row in snapshot["rows"] + snapshot["tallies"]:
-                        for ref in row["refs"]:
-                            if draw := reader.draw.pop((ref["d"], ref["p"]), None):
-                                draw()
-                reader.direct.checkpoint()
-                ready_forms()
+        if reader.direct:
+            read = Counter(names[d] for d, _ in parts[i - 1])
+            rows = [r for _, a in result for r in a["krav"] if r["refs"]]
+            snapshot = preview.publish(reader.run, rows, len(parts[i - 1]), len(every),
+                                       [t for _, a in result for t in a["tallies"]], (i, read))
+            if not snapshot:
+                raise Stop("record", "could not save checked sources")
+            cited = {(ref["d"], ref["p"]) for row in snapshot["rows"] + snapshot["tallies"] for ref in row["refs"]}
+            with reader.lock:     # PDFium must not draw while another thread cuts a PDF
+                pictures(reader.run / "b", reader.intake["files"], cited)
+            reader.direct.checkpoint()
+        ready_forms()
 
     answers = {step: answer for i in sorted(completed) for step, answer in completed[i]}
     lists = tuple(answers)
@@ -772,7 +733,6 @@ def run_groups(ops: Operations, settings: dict, pool: ThreadPoolExecutor,
     pages = [{**s, "step": step} for step, a in answers.items() for s in a["sidor"]]
     docs = [doc for a in answers.values() for doc in a["docs"]]
     tallies = [t for a in answers.values() for t in a["tallies"]]
-    ready_forms()
 
     rows, origins = [], {}
     for step, answer in answers.items():
@@ -780,36 +740,23 @@ def run_groups(ops: Operations, settings: dict, pool: ThreadPoolExecutor,
             key = f"K{len(rows) + 1}"
             rows.append({**row, "id": key})
             origins[key] = {"step": step, "position": position}
-    show = not (reader.plan or reader.stored or reader.only) and reader.live
-    with step_events(reader.run, "advice") if show else nullcontext():
-        if reader.fast:
-            advice = decisions.advise_fast(rows, ops.ask)
-        elif advisor:
-            advice = advisor.finish(rows)
-        else:
-            for i, (step, answer) in enumerate(answers.items(), 1):
-                for row in answer["krav"]:
-                    ops.source(i, row["text"], step)
-            advice = decisions.advise(rows, ops.ask)
-
-    if ops.quality:
-        tallies = measurements.fields(tallies, reader.intake, ops.lines)
+    with step_events(reader.run, "advice") if reader.live else nullcontext():
+        advice = decisions.advise(rows, ops.ask)
+    tallies = measurements.fields(tallies, reader.intake, ops.lines)
     # Without a plan nothing is counted, and the requirements still have their sources.
     frame = pool.submit(plan_frame, ops, rows, advice, tallies, pages, every).result() or {
         "meta": {**dict.fromkeys(("name", "client", "kind", "deadline", "contract", "role"), ""),
                  "kpi": {"label": "", "count": 0}},
         **{k: [] for k in ("sections", "tables", "fill", "outline", "aside")}}
-    routes = routing.plan(frame, tallies) if ops.quality else None
+    routes = routing.plan(frame, tallies)
     frame.pop("tallyPlan", None)
     draft = sections(ops, pool, frame, rows, lists, tallies, routes)
     issues = closing.conflicts(draft, advice, ops.lines)
     if issues:
         reconcile(ops, draft, issues)
-    trace = routing.audit(routes, tallies, draft["tallies"]) if routes is not None else None
-    if trace is not None:
-        measurements.assess(trace["observations"], tallies, draft, draft.pop("tallyReview", []))
-    resolved = closing.finalize(draft, advice, issues, tallies, quality=ops.quality, tally_trace=trace,
-                                corrections=ops.corrections,
+    trace = routing.audit(routes, tallies, draft["tallies"])
+    measurements.assess(trace["observations"], tallies, draft, draft.pop("tallyReview", []))
+    resolved = closing.finalize(draft, advice, issues, tallies, trace, corrections=ops.corrections,
                                 drawing_reviews=sorted(ops.drawing_reviews.items()))
     mapped = {k for o in frame["outline"] for k in o["krav"]} | {a["id"] for a in frame["aside"]}
     open_rows = [r["id"] for r in rows if r["cat"] in PRICED and r["id"] not in mapped]
@@ -828,7 +775,7 @@ def run_groups(ops: Operations, settings: dict, pool: ThreadPoolExecutor,
             question["flag"] = key
             draft["flags"].append(checkbox_flag(question))
         reviews = (workbook.form_reviews(layout, items, questions, ops.workbooks[doc], ops.lines[doc])
-                   if ops.quality and layout else [])
+                   if layout else [])
         for j, review in enumerate(reviews, 1):
             key = f"form-review-{i}-{j}"
             while key in used:
@@ -847,61 +794,42 @@ def run_groups(ops: Operations, settings: dict, pool: ThreadPoolExecutor,
                           **({"layout": layout} if layout else {})})
     audit = {**ops.provenance(), "closing": resolved,
              "pages": pages, "origins": origins, "forms": inventory, "advice": advice, "unmapped": open_rows,
-             "unsourced": [r["id"] for r in rows if not r["refs"]], "conflicts": len(issues)}
-    if trace is not None:
-        audit["tally_plan"] = trace
+             "unsourced": [r["id"] for r in rows if not r["refs"]], "conflicts": len(issues), "tally_plan": trace}
     return {**draft, "form": fields, "docs": docs, "_audit": audit,
             "dropped": [d for step in sorted(ops.dropped) for d in ops.dropped[step]]}
 
 
-def dispositions(bundle: dict, *, quality: bool = False) -> dict:
+def dispositions(bundle: dict) -> dict:
     """A post link alone does not establish a quantity. Keep the original status and report both facts."""
     posts = bundle["posts"]
     missing = [p["nr"] for p in posts if p["lvl"] == "SM" or (p["q"] is None and p["unit"] != "%")]
-    quantified = {p["nr"] for p in posts} - closing.unavailable(bundle, quality=quality).keys()
+    quantified = {p["nr"] for p in posts} - closing.unavailable(bundle).keys()
     due = [r for r in bundle["krav"] if r["cat"] in PRICED]
     return {"missing_quantities": missing, "set_aside": [r["id"] for r in due if r["status"] == "ej"],
             "quantified": [r["id"] for r in due if quantified.intersection(r["posts"])],
             "unresolved": [r["id"] for r in due if r["status"] != "ej" and not quantified.intersection(r["posts"])]}
 
 
-def whole(reader: Reader, settings: dict) -> dict:
-    if settings.get("mask_amounts") or reader.intake.get("masked"):
-        raise Stop("setting", "the integrated reader cannot use --mask-amounts")
-    expected = MANAGED if reader.direct or (reader.stored and settings["experiment"] == MANAGED) else EXPERIMENT
-    if settings["experiment"] != expected:
-        raise Stop("setting", "unknown reading experiment")
-    if "quality" in settings and (settings["quality"] is not True or not reader.fast):
-        raise Stop("setting", "quality changes require the fast reader")
-    if reader.fast and (settings.get("fast") is not True or reader.model != FAST_MODEL or reader.thinking != "low"
-                        or settings["extract_thinking"] != "low" or type(settings["form_limit"]) is not int
-                        or not 1 <= settings["form_limit"] <= FAST_OUT):
-        raise Stop("setting", "invalid fast reading settings")
-    if not reader.stored and not workbook.current_intake(reader.intake):
-        raise Stop("record", "older workbook intake needs --fresh before a live reading")
+def read(reader: Reader) -> dict:
+    """The model's draft of the calculation, each quote in it checked, with what the reader found out about it under
+    _audit and each source its checks removed under dropped."""
     identity = f"{reader.run.parent.name}/{reader.run.name}"
     if masked(identity) != identity:
         raise Stop("setting", "currency in run identifiers is not allowed")
     lines = tender_lines(reader.run, reader.intake)
     # Keep the original sheet headings for the workbook's sheet-to-page mapping.
     ops = Operations(reader, lines)
-    reader.intake = numbered_intake(reader.intake, lines, settings["mask_amounts"], quality=ops.quality)
-    pool = ThreadPoolExecutor(FAST_CONCURRENT if reader.fast else CONCURRENT)
-    advisor = None if reader.fast or reader.stored or reader.plan or reader.only else decisions.Advisor(ops.ask)
+    reader.intake = numbered_intake(reader.intake, lines)
+    pool = ThreadPoolExecutor(CONCURRENT)
     try:
-        return run_groups(ops, settings, pool, advisor)
-    except Pending:
-        reader.planned.append((9_000_000, "remaining steps depend on answers not yet stored"))
-        return {}
+        return run_groups(ops, pool)
     except BaseException as error:
         ops.stop(error)
         if not isinstance(error, (Stop, ValueError)):
             raise
     finally:
-        if advisor:
-            advisor.close()
         pool.shutdown(wait=True, cancel_futures=True)
-        if reader.gateway and (not reader.direct or reader.gateway.holds):
+        if reader.gateway and reader.gateway.holds:
             try:
                 reader.gateway.budget("after")
             except Stop:

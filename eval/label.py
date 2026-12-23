@@ -105,7 +105,8 @@ def main(argv=None):
                                                  "order instead of asking")
     a = ap.parse_args(argv)
     if why := refused(a.runs, a.slug):
-        sys.exit(f"Nothing labelled: {why}. Continue it with pipeline/run.py --run-id first.")
+        sys.exit(f"Nothing labelled: {why}. Put its folder back as it was, or a newer reading of the tender beside "
+                 "it, first.")
     done = finished(a.runs, a.slug)
     if not done:
         sys.exit(f"Nothing to label: no finished run in {a.runs / a.slug}.")

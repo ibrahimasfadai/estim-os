@@ -1,17 +1,13 @@
 """The check step counts the checked quotes and the hours, counts on every page the lines the result's checked quotes
-cover, and joins the list of what the tender asks with the posts by id. Driven through build() on an invented tender:
+cover, and joins the list of what the tender asks with the posts by id. Driven through built() on an invented tender:
 page 1 has text, page 2 is a duplicate of page 1, page 3 has no text."""
-import sys
-from pathlib import Path
-
 import pytest
+from reader import AT, built, source
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from pipeline.check import build, is_open  # noqa: E402
+from eval.scorecard import is_open
 
 PAGE = ["Arbetet omfattar laddplatser i garaget.",
-        "Entreprenören ska montera sex laddboxar",
+        "Entreprenören ska montera 6 laddboxar",
         "på vägg och ansluta dem till befintlig",
         "central i källaren.",
         "Lastbalansering ingår för samtliga",
@@ -25,7 +21,7 @@ INTAKE = {"files": [{"id": "D1", "name": "Beskrivning.pdf", "sha256": "a", "kind
 
 
 def ref(q, p=1):
-    return {"d": "D1", "p": p, "q": q}
+    return source(LINES, "D1", p, q)
 
 
 def entry(id, cat, q):
@@ -43,28 +39,16 @@ def run(posts=(), krav=(), flags=(), takes=(), entries=None, aside=None):
              "flags": [{"id": "F1", "kind": "notering", "title": "", "desc": "", "posts": [], "refs": list(flags)}]}
     if aside is not None:
         draft["aside"] = aside
-    return build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00", {}, {})[:2]
+    return built(draft, INTAKE, LINES)[:2]
 
 
 # ---- quotes and hours ----
 
-def test_a_quote_found_on_another_page_of_its_doc_counts_as_moved_and_points_there():
-    bundle, report = run(posts=[ref("Arbetet omfattar"), ref("Lastbalansering ingår"), ref("Skyltning sker", p=3)])
-    assert report["quotes"] == {"verified": 2, "moved": 1, "dropped": 0}
-    assert [r["p"] for r in bundle["posts"][0]["refs"]] == [1, 1, 1]
-
-
-def test_a_quote_stays_on_its_own_last_page_though_an_earlier_page_prints_it_and_one_past_the_end_moves():
-    """A heading every page prints opens where the reading quoted it; a page the doc does not have is no page."""
-    pages = [["Laddplatser i garaget"], ["Laddplatser i garaget", "Lastbalansering ingår"]]
-    lines = {"D1": [[[10, 10 + 3 * i, 70, 2, t] for i, t in enumerate(page)] for page in pages]}
-    intake = {"files": [{"id": "D1", "name": "Beskrivning.pdf", "sha256": "b", "kind": "pdf",
-                         "pages": [{"p": n, "text": "\n".join(page)} for n, page in enumerate(pages, 1)]}]}
-    draft = {"posts": [{"nr": "1.1", "sec": "1", "name": "Laddbox", "q": 1, "unit": "st", "t": 1, "lvl": "B",
-                        "refs": [ref("Laddplatser i garaget", p=2), ref("Lastbalansering ingår", p=3)]}]}
-    bundle, report, _ = build(draft, intake, lines, "brf-test", "2026-01-01T00:00:00+00:00", {}, {})
-    assert bundle["posts"][0]["refs"] == [ref("Laddplatser i garaget", p=2), ref("Lastbalansering ingår", p=2)]
-    assert report["quotes"] == {"verified": 1, "moved": 1, "dropped": 0}
+def test_a_quote_counts_only_on_the_page_and_the_lines_the_reading_names():
+    other_line = {**ref("Lastbalansering ingår"), "line": 1, "endLine": 1}
+    bundle, report = run(posts=[ref("Arbetet omfattar"), other_line, ref("Skyltning sker", p=3)])
+    assert report["quotes"] == {"verified": 1, "moved": 0, "dropped": 2}
+    assert bundle["posts"][0]["refs"] == [ref("Arbetet omfattar")]
 
 
 def test_a_source_without_a_quote_is_dropped_and_the_check_goes_on():
@@ -87,8 +71,8 @@ def sources(node):
                          ids=["none", "the model's"])
 def test_the_status_is_code_s_whatever_the_model_wrote(meta):
     """The tender holds no status, so a result just read is under calculation, and the model's other facts stay."""
-    bundle, _, _ = build({"meta": meta}, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00", {}, {})
-    assert bundle["meta"] == {**meta, "id": "brf-test", "addedAt": "2026-01-01T00:00:00+00:00", "deadline": "",
+    bundle, _, _ = built({"meta": meta}, INTAKE, LINES)
+    assert bundle["meta"] == {**meta, "id": "brf-test", "addedAt": AT, "deadline": "",
                               "status": "Under kalkyl"}
 
 
@@ -98,19 +82,19 @@ def test_a_source_keeps_its_doc_page_and_quote_and_loses_the_label_the_model_wro
     def labelled(q, p=1):
         return {**ref(q, p), "label": f"D1 s. {p}"}
     draft = {"posts": [{"nr": "1.1", "sec": "1", "name": "Laddbox", "q": 6, "unit": "st", "t": 1, "lvl": "B",
-                        "refs": [labelled("Arbetet omfattar")], "qtyRefs": [labelled("sex laddboxar", p=3)]}],
+                        "refs": [labelled("Arbetet omfattar")], "qtyRefs": [labelled("6 laddboxar", p=2)]}],
              "krav": [{"id": "K1", "text": "", "cat": "arbete", "refs": [labelled("Lastbalansering ingår")]}],
              "flags": [{"id": "F1", "kind": "notering", "title": "", "desc": "", "posts": [],
                         "refs": [labelled("Skyltning sker")]}],
-             "tallies": [{"what": "Laddboxar", "n": 6, "src": labelled("sex laddboxar"), "posts": ["1.1"]}],
+             "tallies": [{"what": "Laddboxar", "n": 6, "src": labelled("6 laddboxar"), "posts": ["1.1"]}],
              "form": [{"section": "Anbud", "label": "Antal laddboxar", "kind": "number",
                        "refs": [labelled("Arbetet omfattar")],
-                       "answer": {"value": "6", "refs": [labelled("sex laddboxar")]}}]}
-    bundle, report, _ = build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00", {}, {})
-    assert report["quotes"] == {"verified": 6, "moved": 1, "dropped": 0}
+                       "answer": {"value": "6", "refs": [labelled("6 laddboxar")]}}]}
+    bundle, report, _ = built(draft, INTAKE, LINES)
+    assert report["quotes"] == {"verified": 7, "moved": 0, "dropped": 0}
     assert sources([bundle[k] for k in ("posts", "krav", "flags", "tables", "anbud")]) == [
-        ref("Arbetet omfattar"), ref("sex laddboxar"), ref("Lastbalansering ingår"), ref("Skyltning sker"),
-        ref("sex laddboxar"), ref("Arbetet omfattar"), ref("sex laddboxar")]
+        ref("Arbetet omfattar"), ref("6 laddboxar", p=2), ref("Lastbalansering ingår"), ref("Skyltning sker"),
+        ref("6 laddboxar"), ref("Arbetet omfattar"), ref("6 laddboxar")]
 
 
 @pytest.mark.parametrize("lvl", ["SM", "EXT", "SP"])
@@ -119,14 +103,14 @@ def test_a_post_of_unknown_quantity_outside_hours_or_proposed_adds_no_hours(lvl)
     post = {"sec": "1", "unit": "st", "refs": []}
     draft = {"posts": [{**post, "nr": "1.1", "name": "Laddbox", "q": 2, "t": 1.5, "lvl": "B"},
                        {**post, "nr": "1.2", "name": "Kabel", "q": 4, "t": 2, "lvl": lvl}]}
-    _, report, _ = build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00", {}, {})
+    _, report, _ = built(draft, INTAKE, LINES)
     assert (report["hours"], report["hours_by_section"]) == (3.0, {"1": 3.0})     # 2 st × 1.5 h of post 1.1 only
 
 
 def report_of(*posts):
     """The report of a result with these posts, each at B in section 1 unless it says otherwise."""
     draft = {"posts": [{"sec": "1", "name": p["nr"], "unit": "st", "lvl": "B", "refs": [], **p} for p in posts]}
-    return build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00", {}, {})[1]
+    return built(draft, INTAKE, LINES)[1]
 
 
 def test_a_post_outside_the_contract_adds_no_hours():
@@ -164,7 +148,7 @@ def test_a_cited_line_counts_as_used():
 
 
 def test_a_quote_over_three_printed_lines_covers_three_lines():
-    bundle, _ = run(krav=[ref("sex laddboxar på vägg och ansluta dem till befintlig central")])
+    bundle, _ = run(krav=[ref("6 laddboxar på vägg och ansluta dem till befintlig central")])
     page = bundle["docs"][0]["pages"][0]
     assert page["used"] == 3 and page["by"]["krav"] == 1
 
@@ -180,7 +164,7 @@ def test_a_duplicate_page_reports_nothing_and_its_quotes_count_on_the_original()
 
 # ---- what the tender asks, joined with the posts ----
 
-ENTRIES = [entry("K1", "arbete", "ska montera sex laddboxar"),
+ENTRIES = [entry("K1", "arbete", "ska montera 6 laddboxar"),
            entry("K2", "arbete", "Lastbalansering ingår"),
            entry("K3", "material", "Skyltning sker"),
            entry("K4", "villkor", "Arbetet omfattar laddplatser"),
@@ -224,8 +208,8 @@ def test_an_entry_two_posts_take_names_both():
     draft = {"posts": [{"nr": n, "sec": "1", "name": n, "q": 1, "unit": "st", "t": 1, "lvl": "A", "refs": []}
                        for n in ("1.1", "1.2")],
              "outline": [{"nr": n, "krav": ["K1"]} for n in ("1.1", "1.2")],
-             "krav": [entry("K1", "arbete", "ska montera sex laddboxar")]}
-    bundle, *_ = build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00", {}, {})
+             "krav": [entry("K1", "arbete", "ska montera 6 laddboxar")]}
+    bundle, *_ = built(draft, INTAKE, LINES)
     assert bundle["krav"][0]["posts"] == ["1.1", "1.2"]
 
 
@@ -235,8 +219,8 @@ def test_only_the_outline_row_of_a_post_that_was_written_takes():
     draft = {"posts": [{"nr": "1.1", "sec": "1", "name": "1.1", "q": 1, "unit": "st", "t": 1, "lvl": "A", "refs": [],
                         "krav": ["K2"]}],
              "outline": [{"nr": "1.1", "krav": ["K1"]}, {"nr": "1.2", "krav": ["K3"]}],
-             "krav": [entry(f"K{n}", "arbete", "ska montera sex laddboxar") for n in (1, 2, 3)]}
-    bundle, report, _ = build(draft, INTAKE, LINES, "brf-test", "2026-01-01T00:00:00+00:00", {}, {})
+             "krav": [entry(f"K{n}", "arbete", "ska montera 6 laddboxar") for n in (1, 2, 3)]}
+    bundle, report, _ = built(draft, INTAKE, LINES)
     assert [(k["id"], k["status"], k["posts"]) for k in bundle["krav"]] == [
         ("K1", "kalkyl", ["1.1"]), ("K2", "fraga", []), ("K3", "fraga", [])]
     assert "krav" not in bundle["posts"][0] and report["requirements"]["open"] == 2
@@ -252,7 +236,36 @@ def test_a_product_keeps_its_e_nummer_only_where_a_checked_quote_prints_it():
     draft = {"products": [{**product, "id": "P1", "enr": "1842207", "refs": [ref("E-nr 18 422 07")]},
                           {**product, "id": "P2", "enr": "18 422 11", "refs": [ref("Vägghållare Volta VH 2")]},
                           {**product, "id": "P3", "enr": "18 422 07", "refs": [ref("Står inte på sidan")]}]}
-    bundle, report, _ = build(draft, intake, lines, "brf-test", "2026-01-01T00:00:00+00:00", {}, {})
+    bundle, report, _ = built(draft, intake, lines)
     assert [p.get("enr") for p in bundle["products"]] == ["1842207", None, None]
     assert report["enr"] == {"kept": 1, "dropped": [{"item": "P2", "enr": "18 422 11"},
                                                     {"item": "P3", "enr": "18 422 07"}]}
+
+
+# ---- the tender form ----
+
+def test_a_form_field_keeps_its_labels_source_and_only_a_number_its_quote_prints_fills_one():
+    """The bidder fills in a price, a percentage, a text and a number no quote prints. A field without its label is not
+    in the form."""
+    printed = ["Anbudssumma kr", "Paslag material %", "Garantitid", "Antal laddboxar", "Antal centraler"]
+    lines = {"D1": [*LINES["D1"], [[10, 10 + 3 * i, 70, 2, t] for i, t in enumerate(printed)]]}
+    intake = {"files": [{**INTAKE["files"][0], "pages": [*INTAKE["files"][0]["pages"], {"p": 4, "text": "Anbud"}]}]}
+    boxes = ref("Entreprenören ska montera 6 laddboxar")
+
+    def field(label, kind, value, section="Anbud"):
+        return {"section": section, "label": label, "kind": kind, "unit": "", "refs": [source(lines, "D1", 4, label)],
+                "answer": {"value": value, "refs": [boxes]}}
+    form = [field("Anbudssumma", "price", "6"), field("Paslag material", "pct", "6"),
+            field("Garantitid", "text", "Entreprenören", "Villkor"), field("Antal laddboxar", "number", "6", "Villkor"),
+            field("Antal centraler", "number", "7", "Villkor"), field("Befattning", "text", "")]
+    bundle, report, _ = built({"form": form}, intake, lines)
+    sections = bundle["anbud"]["sections"]
+    assert [(s["title"], [f["label"] for f in s["fields"]]) for s in sections] == [
+        ("Anbud", ["Anbudssumma", "Paslag material"]),
+        ("Villkor", ["Garantitid", "Antal laddboxar", "Antal centraler"])]
+    fields = [f for s in sections for f in s["fields"]]
+    assert [f["src"] for f in fields] == [source(lines, "D1", 4, f["label"]) for f in fields]
+    assert [(f["kind"], f.get("value"), f.get("valueSrc")) for f in fields] == [
+        ("price", None, None), ("pct", None, None), ("text", None, None), ("readonly", "6", boxes),
+        ("number", None, None)]
+    assert report["form"] == {"fields": 5, "filled": 1, "dropped": 1}

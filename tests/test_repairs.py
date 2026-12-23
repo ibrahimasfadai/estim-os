@@ -6,11 +6,11 @@ from types import SimpleNamespace
 
 import pytest
 from openpyxl import load_workbook
-from test_managed_service import outline, ref, reply
-from test_rerun import pdf
+from reader import answering, pdf, read_whole
 
+from ai_gateway.fake import outline, ref, reply
 from api.review import excel, replay, takes
-from pipeline import closing, fast_extract, integrated, load, read, run
+from pipeline import closing, integrated, load, run
 
 
 def faulty(step, body):
@@ -52,24 +52,13 @@ def faulty(step, body):
 def whole(tmp, answer):
     """The tender's finished reading. answer gives each step its reply."""
     asked = []
-    (tmp / "tender").mkdir()
-    for i in (1, 2):
-        (tmp / f"tender/Hus {i}.pdf").write_bytes(pdf([ref(i)["q"]]))
-    (tmp / "tender/Plan.dwg").write_bytes(b"AC1032")
 
-    def prepare(step, retry, segment, route, model, body, files):
+    def prepare(step, *more):
         asked.append(step)
-        if route != "generate":
-            return json.dumps({"probabilities": dict.fromkeys(body["questions"], 0.0), "usage": {
-                "prompt": 1, "cached": 0, "output": 0, "thoughts": 0}}).encode()
-        a = answer(step, body)
-        parts = [{"text": json.dumps(fast_extract.compact("extract_fast", a, quality=True) if step == "list-1" else a)}]
-        return json.dumps({"candidates": [{"content": {"parts": parts}, "finishReason": "STOP"}],
-                           "usageMetadata": {"promptTokenCount": 1, "candidatesTokenCount": 1}}).encode()
+        return answering(answer)(step, *more)
 
-    direct = read.Direct(lambda: pytest.fail("asked for money"), prepare, lambda *_: None, lambda: None)
-    folder = tmp / "runs/hus/one"
-    run.read_tender(tmp / "tender", folder, direct)
+    files = {f"Hus {i}.pdf": pdf([ref(i)["q"]]) for i in (1, 2)} | {"Plan.dwg": b"AC1032"}
+    folder = read_whole(tmp / "tender", tmp / "runs/hus/one", files, prepare)
     return SimpleNamespace(folder=folder, asked=asked, bundle=load(folder / "bundle.json"))
 
 

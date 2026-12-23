@@ -6,7 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from pipeline.intake import intake, workers  # noqa: E402
+from pipeline.intake import intake  # noqa: E402
 
 LEGEND = ["FORKLARING", "Brandslackare, handbrandslackare 6 kg pulver", "Utrymningsplan, monteras vid entre",
           "Brandlarmsknapp, monteras 1,5 m over golv", "Efterlysande skylt, nodutgang", "Brandcellsgrans EI 30",
@@ -42,7 +42,7 @@ def copies(tmp_path: Path, files: dict[str, list[Plan]]) -> dict[str, str | None
     tender.mkdir()
     for name, sheets in files.items():
         (tender / name).write_bytes(a1_pdf(sheets))
-    data = intake(tender, tmp_path / "run", False, workers())
+    data = intake(tender, tmp_path / "run")
     return {f"{f['id']} p{pg['p']}": pg.get("duplicate_of") for f in data["files"] for pg in f["pages"]}
 
 

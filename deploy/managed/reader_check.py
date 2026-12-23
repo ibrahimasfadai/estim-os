@@ -8,7 +8,7 @@ from pathlib import Path
 import tesserocr
 
 sys.path.insert(0, str(Path.cwd()))
-from pipeline import intake, read
+from pipeline import intake
 from pipeline.docx_render import fonts
 
 
@@ -34,7 +34,6 @@ def probe(port: int, route: str, token: str, other: str):
 
 for limit in ("DAY_LIMIT_USD", "MONTH_LIMIT_USD", "DAY_STEP_USD", "MANAGED_LIMIT_USD"):
     assert os.environ[limit] == "0"
-assert read.prompt_contract().strip()
 with tesserocr.PyTessBaseAPI(path=str(intake.TESSDATA), lang="swe") as ocr:
     assert "swe" in ocr.GetLoadedLanguages()
 for relative in fonts.SPEC["sha256"]:

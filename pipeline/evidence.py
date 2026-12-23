@@ -1,6 +1,5 @@
-"""Numbered page text, checked source references and the response schemas for the integrated reader."""
+"""Numbered page text, checked source references and the response schemas."""
 import math
-from copy import deepcopy
 
 from pipeline.check import KINDS, anchored, checked_list, quantity_evidence, unplaced
 from pipeline.intake import MASK
@@ -35,8 +34,6 @@ def drawing_source(doc, p, start, end, pages, visible):
 
 def _cells(cells) -> dict:
     """Restore Table.rows[].cells without coercing numbers or letting a second value overwrite the first."""
-    if isinstance(cells, dict):  # already restored for a later request
-        cells = [{"k": k, "text" if isinstance(v, str) else "number": v} for k, v in cells.items()]
     if not isinstance(cells, list):
         raise ValueError("invalid table cells")
     out = {}
@@ -83,8 +80,7 @@ class ChangedCitation(ValueError):
 
 def resolve(answer: dict, lines: dict, allowed: frozenset[tuple[str, int]], step: str, *,
             reused: frozenset[tuple] = frozenset(), redacted: frozenset[str] = frozenset(),
-            selections: dict[int, dict] | None = None,
-            quality: bool = False) -> tuple[dict, list[dict]]:
+            selections: dict[int, dict] | None = None) -> tuple[dict, list[dict]]:
     """Check all new and reused references before another request sees them. Keep the raw answer for replay.
     allowed names only the original pages in this request. Elsewhere only an exact copy of a forwarded source
     is available. A changed copy invalidates the reply for the reader's bounded retry. For redacted documents
@@ -144,7 +140,7 @@ def resolve(answer: dict, lines: dict, allowed: frozenset[tuple[str, int]], step
             dropped.extend(unplaced(kind, step, None) for _ in range(missing))
             out.setdefault("refs", [])
         quantity_evidence(kind, node, out)
-        if quality and kind == "tallies" and "what" in node and len(dropped) > before:
+        if kind == "tallies" and "what" in node and len(dropped) > before:
             # Losing a qualification or a guide cannot strengthen a surviving number.
             out.setdefault("quantityReason", "En källa till antalet kunde inte verifieras.")
         return out
@@ -180,24 +176,20 @@ _REF = _object(d=_TEXT, p=_INT, line=_INT, endLine=_INT, q=_TEXT)
 _REFS = _array(_REF)
 _SOURCE = {**_REF, "nullable": True}
 _LEVEL = _enum("B", "R", "A", "SM", "SP", "EXT")
-_TALLIES = _array(_object(what=_TEXT, n=_QUANTITY, how=_TEXT, src=_SOURCE, refs=_REFS, posts=_STRINGS, guide=_SOURCE))
+_TALLY = {"what": _TEXT, "n": _QUANTITY, "how": _TEXT, "src": _SOURCE, "refs": _REFS, "posts": _STRINGS,
+          "guide": _SOURCE}
 _CATEGORY = _enum("arbete", "material", "villkor", "huvudentreprenör", "annans", "produktdata", "ritningsnot")
-_DOC = _object(id=_TEXT, name=_TEXT, short=_TEXT, group=_TEXT, type=_TEXT, relevant=_BOOL,
-               pages=_array(_object(p=_INT, summary=_TEXT)), optional=("sheet",),
+_DOC = _object(id=_TEXT, name=_TEXT, short=_TEXT, group=_TEXT, type=_TEXT, relevant=_BOOL, optional=("sheet",),
                sheet=_object(code=_TEXT, title=_TEXT, scale=_TEXT, size=_TEXT, optional=("scale", "size")))
-_EXTRACT = _object(krav=_array(_object(text=_TEXT, cat=_CATEGORY, refs=_REFS)),
-                   sidor=_array(_object(d=_TEXT, p=_INT, bild=_BOOL, summary=_TEXT, form=_BOOL)),
-                   docs=_array(_DOC), tallies=_TALLIES)
 
 
-def _fast_extract(*, drawing: bool) -> dict:
-    # One direct set of quotes can support several distinct obligations. A drawing asks for a decision
-    # about guidance on every count. Keep the full source schema even for a single line or a short label.
+def _extract(*, drawing: bool) -> dict:
+    # A drawing asks for a decision about guidance on every count. Keep the full source schema even for a single line
+    # or a short label.
     return _object(
-        krav=_array(_object(refs=_REFS, text=_TEXT, cat=_CATEGORY, optional=("also",),
-                            also=_array(_object(text=_TEXT, cat=_CATEGORY)))),
-        sidor=_EXTRACT["properties"]["sidor"],
-        docs=_array(_object(optional=("sheet",), **{k: v for k, v in _DOC["properties"].items() if k != "pages"})),
+        krav=_array(_object(refs=_REFS, text=_TEXT, cat=_CATEGORY)),
+        sidor=_array(_object(d=_TEXT, p=_INT, bild=_BOOL, summary=_TEXT, form=_BOOL)),
+        docs=_array(_DOC),
         tallies=_array(_object(what=_TEXT, n=_QUANTITY, how=_TEXT, src=_SOURCE, refs=_REFS, guide=_SOURCE,
                                optional=() if drawing else ("guide",))),
     )
@@ -207,10 +199,11 @@ _FIELD = _object(section=_TEXT, label=_TEXT, kind=_enum(*KINDS), unit=_TEXT, ref
                  answer={**_object(value=_TEXT, refs=_REFS), "nullable": True}, cell=_TEXT, optional=("cell",))
 
 # Dynamic maps are expressed as lists. resolve restores the cells. The reader indexes the pages by section.
+# The plan names a source by its number (operations.planner_refs).
 _CELL = _object(k=_TEXT, text=_TEXT, number=_NUM, optional=("text", "number"))
 _TABLE = _object(id=_TEXT, title=_TEXT, note=_TEXT, optional=("note",),
                  cols=_array(_object(k=_TEXT, label=_TEXT, num=_BOOL, w=_NUM, optional=("num", "w"))),
-                 rows=_array(_object(id=_TEXT, cells=_array(_CELL), lvl=_LEVEL, refs=_REFS, posts=_STRINGS)))
+                 rows=_array(_object(id=_TEXT, cells=_array(_CELL), lvl=_LEVEL, refs=_array(_INT), posts=_STRINGS)))
 _PAGES = _array(_object(d=_TEXT, p=_array(_INT)))
 _FRAME = _object(
     meta=_object(name=_TEXT, client=_TEXT, kind=_TEXT, place=_TEXT, deadline=_TEXT, contract=_TEXT, role=_TEXT,
@@ -218,63 +211,48 @@ _FRAME = _object(
     overview=_object(scopeIn=_STRINGS, scopeOut=_STRINGS, lead=_TEXT),
     sections=_array(_object(k=_TEXT, name=_TEXT, scope=_TEXT, group=_TEXT, optional=("scope", "group"))),
     tables=_array(_TABLE), crew=_object(mont=_NUM, hoursPerWeek=_NUM),
-    fill=_array(_object(k=_TEXT, label=_TEXT, value=_TEXT, src=_REF, srcLabel=_TEXT, optional=("src", "srcLabel"))),
+    fill=_array(_object(k=_TEXT, label=_TEXT, value=_TEXT, src=_INT, srcLabel=_TEXT, optional=("src", "srcLabel"))),
     outline=_array(_object(nr=_TEXT, sec=_TEXT, name=_TEXT, krav=_STRINGS)),
     aside=_array(_object(id=_TEXT, why=_TEXT)),
     pages=_object(all=_PAGES, sections=_array(_object(k=_TEXT, pages=_PAGES))),
+    tallyPlan=_array(_object(indices=_array(_INT), posts=_STRINGS, why=_TEXT, referenceOnly=_TEXT, use=_USE,
+                             optional=("referenceOnly", "use"))),
+    optional=("tallyPlan",),
 )
 
+_ESTIMATE = _object(q=_NUM, lo=_NUM, hi=_NUM, basis=_TEXT)
 _POST = _object(
     nr=_TEXT, sec=_TEXT, name=_TEXT, q=_QUANTITY, unit=_TEXT, t=_NUM, lvl=_LEVEL, refs=_REFS, qtyRefs=_REFS,
     norm=_object(code=_TEXT, label=_TEXT, h=_NUM), add=_object(h=_NUM, label=_TEXT), basis=_TEXT, ingar=_TEXT,
-    note=_TEXT, estimate=_object(q=_NUM, lo=_NUM, hi=_NUM, basis=_TEXT),
+    note=_TEXT, estimate=_ESTIMATE,
     pctOf=_object(secs=_STRINGS, posts=_STRINGS, label=_TEXT, optional=("secs", "posts")),
     editableRate=_BOOL, outside=_BOOL, option=_TEXT, noDrawing=_BOOL, krav=_STRINGS,
     optional=("qtyRefs", "norm", "add", "basis", "ingar", "note", "estimate", "pctOf", "editableRate",
               "outside", "option", "noDrawing"),
 )
-_PRODUCTS = _array(_object(id=_TEXT, code=_TEXT, name=_TEXT, maker=_TEXT, data=_TEXT, enr=_TEXT, q=_QUANTITY,
-                           unit=_TEXT, lvl=_enum("B", "R", "A", "SM"), refs=_REFS, posts=_STRINGS,
-                           optional=("maker", "data", "enr")))
+_PRODUCT = {"id": _TEXT, "code": _TEXT, "name": _TEXT, "maker": _TEXT, "data": _TEXT, "enr": _TEXT, "q": _QUANTITY,
+            "unit": _TEXT, "lvl": _enum("B", "R", "A", "SM"), "refs": _REFS, "posts": _STRINGS}
 _FLAGS = _array(_object(id=_TEXT, kind=_enum("saknas", "motstrid", "notering"), title=_TEXT, desc=_TEXT,
                         refs=_REFS, posts=_STRINGS))
 _CHECKLIST = _array(_object(id=_TEXT, label=_TEXT, state=_enum("med", "saknas", "ingarej", "utanfor"),
                             posts=_STRINGS, note=_TEXT, refs=_REFS, optional=("note",)))
-_SCHEMAS = {
-    "extract": _EXTRACT,
-    "extract_fast": _fast_extract(drawing=False),
-    "drawing": _fast_extract(drawing=True),
+
+# The answer each kind of request asks for.
+SCHEMAS = {
+    "extract_fast": _extract(drawing=False),
+    "drawing": _extract(drawing=True),
     "form": _object(form=_array(_FIELD), noForm=_TEXT, optional=("noForm",)),
     "frame": _FRAME,
-    "posts": _object(posts=_array(_POST), products=_PRODUCTS, tallies=_TALLIES),
-    "review": _object(flags=_FLAGS, checklist=_CHECKLIST),
-    "reconcile": _object(flags=_FLAGS, checklist=_CHECKLIST, products=_PRODUCTS, tallies=_TALLIES),
+    "posts": _object(
+        posts=_array(_POST),
+        products=_array(_object(**_PRODUCT, materialIds=_STRINGS, estimate=_ESTIMATE,
+                                optional=("maker", "data", "enr", "estimate"))),
+        tallies=_array(_object(**_TALLY, optional=("part",), part=_object(
+            index=_INT, role=_enum("add", "check", "other", "open"), action=_TEXT, item=_TEXT, spec=_TEXT, unit=_TEXT,
+            location=_TEXT)))),
+    "review": _object(flags=_FLAGS, checklist=_CHECKLIST, optional=("tallyReview",), tallyReview=_array(_object(
+        indices=_array(_INT), referenceOnly=_TEXT, why=_TEXT, use=_USE, optional=("use",)))),
+    "reconcile": _object(flags=_FLAGS, checklist=_CHECKLIST, products=_array(_object(
+        **_PRODUCT, optional=("maker", "data", "enr"))), tallies=_array(_object(**_TALLY))),
 }
 
-
-def schema(key: str, *, quality: bool = False, legacy_frame: bool = False) -> dict:
-    """Fresh generationConfig.responseSchema for one kind of integrated request."""
-    spec = deepcopy(_SCHEMAS[key])
-    if quality and key in ("extract_fast", "drawing"):
-        # A nearby obligation can need a different occurrence even if the parent quote resolves.
-        del spec["properties"]["krav"]["items"]["properties"]["also"]
-    if quality and key == "frame":
-        spec["properties"]["tallyPlan"] = _array(_object(
-            indices=_array(_INT), posts=_STRINGS, why=_TEXT, referenceOnly=_TEXT, use=_USE,
-            optional=("referenceOnly", "use")))
-        if not legacy_frame:
-            table = spec["properties"]["tables"]["items"]["properties"]
-            table["rows"]["items"]["properties"]["refs"] = _array(_INT)
-            spec["properties"]["fill"]["items"]["properties"]["src"] = _INT
-    if quality and key == "review":
-        spec["properties"]["tallyReview"] = _array(_object(indices=_array(_INT), referenceOnly=_TEXT, why=_TEXT,
-                                                           use=_USE, optional=("use",)))
-    if quality and key == "posts":
-        spec["properties"]["tallies"]["items"]["properties"]["part"] = _object(
-            index=_INT, role=_enum("add", "check", "other", "open"), action=_TEXT, item=_TEXT,
-            spec=_TEXT, unit=_TEXT, location=_TEXT)
-        product = spec["properties"]["products"]["items"]
-        product["properties"]["materialIds"] = _array(_TEXT)
-        product["required"].append("materialIds")
-        product["properties"]["estimate"] = deepcopy(_POST["properties"]["estimate"])
-    return spec

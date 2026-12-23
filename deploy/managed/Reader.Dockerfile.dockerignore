@@ -9,5 +9,4 @@
 !pipeline/*.py
 !pipeline/tessdata/**
 !pipeline/docx_render/**
-!app/src/types/bundle.ts
 **/__pycache__/**

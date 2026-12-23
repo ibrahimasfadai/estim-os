@@ -8,8 +8,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from pipeline.intake import intake, labels, workers  # noqa: E402
-from pipeline.read import tender_parts  # noqa: E402
+from reader import parts_of  # noqa: E402
+
+from pipeline.intake import intake, labels  # noqa: E402
+from pipeline.read import tender_lines  # noqa: E402
 
 A1, A3, A4 = (2384, 1684), (1190.55, 841.89), (595.28, 841.89)
 LEGEND = [(2000, 1500, 14, "RV1"), (2030, 1500, 14, "Narvarogivare, takmonterad"),
@@ -65,12 +67,16 @@ def read(tmp_path: Path, files: dict[str, bytes]) -> dict:
     tender.mkdir()
     for name, data in files.items():
         (tender / name).write_bytes(data)
-    return intake(tender, tmp_path / "run", False, workers())
+    return intake(tender, tmp_path / "run")
+
+
+def index_of(tmp_path: Path, data: dict) -> dict:
+    return labels(data, tender_lines(tmp_path / "run", data))
 
 
 def sheet(tmp_path) -> tuple[dict, dict]:
     data = read(tmp_path, {"Plan.pdf": pdf(A1, LEGEND + PLAN, WALLS)})
-    return data, labels(data)["D1"]["1"]
+    return data, index_of(tmp_path, data)["D1"]["1"]
 
 
 def test_a_legends_labels_are_not_counted(tmp_path):
@@ -96,25 +102,25 @@ def test_a_plan_on_an_a3_sheet_has_an_index(tmp_path):
     data = read(tmp_path, {"Plan.pdf": pdf(A3, [(200, 400, 8, "Q5A"), (500, 400, 8, "Q5A"), (300, 600, 8, "P33")],
                                            WALLS[:1])})
     assert {d: {p: {k: len(v) for k, v in found.items()} for p, found in pages.items()}
-            for d, pages in labels(data).items()} == {"D1": {"1": {"Q5A": 2, "P33": 1}}}
+            for d, pages in index_of(tmp_path, data).items()} == {"D1": {"1": {"Q5A": 2, "P33": 1}}}
 
 
 def test_a_page_of_text_on_a_small_sheet_has_none(tmp_path):
     data = read(tmp_path, {"Beskrivning.pdf": pdf(A4, [(72, 770 - 14 * i, 11, t) for i, t in enumerate(TEXT)])})
-    assert labels(data) == {}
+    assert index_of(tmp_path, data) == {}
 
 
 def test_the_request_is_made_as_before(tmp_path):
     """The request reads what intake stored: every label of a sheet larger than A3, its legend's too, and no A3 page as
     a drawing."""
     data = read(tmp_path, {"A.pdf": pdf(A1, LEGEND + PLAN, WALLS), "B.pdf": pdf(A3, [(200, 400, 8, "Q5A")], WALLS)})
-    text = tender_parts(data, tmp_path / "run")[0][0]["text"]
+    text = parts_of(data, tmp_path / "run")[0][0]["text"]
     assert "--- D1 sida 1 (ritning) ---" in text and "RV1: 4 st @ " in text and "RV2: 3 st @ " in text
     assert "--- D2 sida 1 ---" in text and "etikettlista D2" not in text
 
 
 def overprint(tmp_path) -> dict:
-    return labels(read(tmp_path, {"Plan.pdf": pdf(A1, OVER, WALLS)}))["D1"]["1"]
+    return index_of(tmp_path, read(tmp_path, {"Plan.pdf": pdf(A1, OVER, WALLS)}))["D1"]["1"]
 
 
 def test_a_label_printed_over_other_text_is_counted_where_it_stands(tmp_path):
@@ -125,8 +131,8 @@ def test_a_label_printed_over_other_text_is_counted_where_it_stands(tmp_path):
 
 def test_a_label_printed_over_other_text_is_in_the_request_once_where_it_stands(tmp_path):
     data = read(tmp_path, {"Plan.pdf": pdf(A1, OVER, WALLS)})
-    (x, y), = labels(data)["D1"]["1"]["RV4"]
-    text = tender_parts(data, tmp_path / "run")[0][0]["text"]
+    (x, y), = index_of(tmp_path, data)["D1"]["1"]["RV4"]
+    text = parts_of(data, tmp_path / "run")[0][0]["text"]
     assert [row for row in text.splitlines() if row.startswith("RV4:")] == [f"RV4: 1 st @ {x},{y}"]
     assert abs(x - 100 * 540 / A1[0]) < 0.2
 

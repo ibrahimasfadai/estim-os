@@ -1,4 +1,4 @@
-"""The private worker's way into the live reader."""
+"""The private worker's way into the reader."""
 import errno
 from contextlib import suppress
 from pathlib import Path

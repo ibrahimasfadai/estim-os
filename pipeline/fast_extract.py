@@ -1,8 +1,7 @@
-"""Page routing and the compact list responses for the opt-in fast reader."""
+"""The list's instructions for each group of pages, and its compact answers."""
 from bisect import bisect_left
 from collections import Counter, defaultdict
 from copy import deepcopy
-from enum import IntEnum
 from itertools import pairwise
 from statistics import median
 
@@ -36,8 +35,7 @@ def page_break(batch: tuple[tuple[str, int], ...], intake: dict, lines: dict) ->
     if not prev or task(((doc, prev), *batch), intake) != "extract_fast":
         return None
     file = next(f for f in intake["files"] if f.get("id") == doc)
-    if file["kind"] != "pdf" or any(p.get("original") or p.get("duplicate_of")
-                                    for p in file["pages"][prev - 1:first]):
+    if file["kind"] != "pdf" or any(p.get("original") for p in file["pages"][prev - 1:first]):
         return None
 
     def ending(page):
@@ -64,20 +62,6 @@ exakt till samma refs. Använd aldrig SIDBYTE i tallies eller som egen sida elle
 STATE_CHANGES = """
 Ange varje lägesändring per rum i kravtexten med utlösande villkor, värde och undantag, även återgång till drift."""
 LINE_MARKERS = "\nVid radbyte i q, behåll radbrytningen men utelämna även nästa rads nummer inom hakparentes."
-
-
-class _ListFormat(IntEnum):
-    ORIGINAL = 0
-    NUMBERED = 1
-    GROUPED = 2
-
-
-def copied_markers(request):
-    """Both numbered formats decode printed line breaks. Replay the review marks from the saved format."""
-    text = request["contents"][0]["parts"][-1]["text"]
-    if not text.endswith(LINE_MARKERS):
-        return _ListFormat.ORIGINAL
-    return _ListFormat.GROUPED if _DRAWING_REFS in text else _ListFormat.NUMBERED
 
 
 def restore_markers(answer, lines, pages, workbooks):
@@ -144,7 +128,7 @@ def table_rows(batch, intake, lines) -> list[tuple[str, dict]]:
     for doc, p in batch:
         file = files[doc]
         meta = file["pages"][p - 1]
-        if file["kind"] != "pdf" or meta.get("original") or meta.get("duplicate_of"):
+        if file["kind"] != "pdf" or meta.get("original"):
             continue
         pages = lines[doc]
         page = pages[p - 1]
@@ -249,9 +233,8 @@ def _short_mark(page, i, legend):
     return True
 
 
-def _symbol_index(page, aspect, *, note_starts=None):
-    """A repeated short label has one long neighbour and separate occurrences away from that column."""
-    extended = note_starts is not None
+def _symbol_index(page, aspect, note_starts):
+    """A short label has one long neighbour, and separate occurrences away from that column."""
     boxes = {}
     for i, box in enumerate(page, 1):
         boxes.setdefault(tuple(box), i)  # one line per exact overprint
@@ -262,16 +245,16 @@ def _symbol_index(page, aspect, *, note_starts=None):
         key = text.strip()
         if min(w, h) <= 0 or len(key) > 8:
             continue
-        if key.isalnum() and (extended or (len(key) >= 2 and any(c.isalpha() for c in key))):
+        if key.isalnum():
             groups[key].append((i, x, y, w, h))
         # One run can show two instances of a single-letter symbol, with or without a space.
         joined = key.replace(" ", "")
-        if extended and len(joined) == 2 and joined[0] == joined[1] and joined.isupper():
+        if len(joined) == 2 and joined[0] == joined[1] and joined.isupper():
             groups[joined[0]].append((i, x, y, w, h))
     legends = []
     for key, points in groups.items():
         small = len(key) == 1 or key.isdecimal()
-        if (not extended and len(points) < 2) or any(at[x, y] != 1 for _, x, y, *_ in points):
+        if any(at[x, y] != 1 for _, x, y, *_ in points):
             continue
         pairs = []
         for i, x, y, w, h in points:
@@ -290,9 +273,8 @@ def _symbol_index(page, aspect, *, note_starts=None):
                 pairs.extend((i, j, x, h) for j in adjacent)
         if len(pairs) == 1:
             i, j, x, h = pairs[0]
-            if note_starts is not None:
-                # Another key ends a wrapped note even if that key has no local occurrence.
-                note_starts[j] += 1
+            # Another key ends a wrapped note even if that key has no local occurrence.
+            note_starts[j] += 1
             local = [k for k, u, *_ in points if abs(u - x) * aspect > 10 * h]
             if small:
                 local = [k for k in local if _short_mark(page, k, i)]
@@ -300,7 +282,7 @@ def _symbol_index(page, aspect, *, note_starts=None):
                 legends.append((i, j, local, small))
     own_key = {k for _, _, local, small in legends if not small for k in local}
     for i, j, local, small in legends:
-        if note_starts is not None and note_starts[j] > 1:
+        if note_starts[j] > 1:
             continue
         if small:
             # A double letter with its own legend cannot also stand for two single letters.
@@ -317,50 +299,8 @@ def _sheets(batch, intake, lines):
         file = files[doc]
         meta = file["pages"][p - 1]
         if (file["kind"] == "pdf" and meta.get("drawing") and not meta.get("ocr") and not meta.get("original")
-                and not meta.get("duplicate_of") and min(meta.get("w", 0), meta.get("h", 0)) > 0):
+                and min(meta.get("w", 0), meta.get("h", 0)) > 0):
             yield doc, p, lines[doc][p - 1], meta["w"] / meta["h"]
-
-
-def _legacy_hint(sheets, current, marks):
-    """Rebuild the two older request formats with their original shared byte limit."""
-    index, symbols = [], []
-    routes, spots = [], []
-    for doc, p, page, aspect in sheets:
-        if groups := _annotation_index(page, aspect):
-            index.append(f"{doc} s{p}")
-            for key, positions in groups.items():
-                pairs = []
-                for i in positions:
-                    x, y = page[i - 1][:2]
-                    pairs.append(f"[{i}–{i + 1}] ({x:.1f},{y:.1f})")
-                    routes.append((doc, p, i, i + 1))
-                index.append((f"[{key}]" if key else "?") + " → " + (", ".join(pairs) or "?"))
-        if current and (local := list(_symbol_index(page, aspect))):
-            symbols.append(f"{doc} s{p}")
-            for i, j, positions in local:
-                symbols.append(f"[{i}] + [{j}] → " + ", ".join(f"[{k}]" for k in positions))
-                spots.extend((doc, p, k, k) for k in positions)
-    hint = """
-Kontrollera möjliga samband på samma blad. Förklaring → två lokala textrader (x,y i procent från övre vänster).
-? betyder ingen säker textkoppling. Sök också grafiska stråk i bilden. Läs båda raderna och följ pilarna.
-Skilj mellan riktningar, dimensioner, nivåer och områden. Ange separata krav med lokala citat där arbetet ingår.
-Använd aldrig antalet texter som mängd eller längd.
-""" + "\n".join(index) if index else ""
-    if len(hint.encode()) > 2048:
-        return ""
-    if not current or not (index or symbols):
-        return hint
-    if marks is not None:
-        marks.extend(routes)
-    extra = "\nMöjliga samband på samma blad. Beteckning + intilliggande text → lokala rader.\n" + "\n".join(symbols)
-    combined = hint + (extra if symbols else "") + """
-Kontrollera varje grupp mot bilden. Citera varje bekräftat läge för sig i krav och vid räkning även i tallies.refs.
-Skilj montage från leverans. Behåll undantag. Räkna inte förklaringar, övertryck eller upprepade vyer flera gånger."""
-    if len(combined.encode()) > 2048:
-        return hint
-    if marks is not None:
-        marks.extend(spots)
-    return combined
 
 
 def _note_end(page, start, aspect):
@@ -396,7 +336,7 @@ def _drawing_groups(page, aspect):
             if i not in routes and top < y < bottom and abs(x - left) * aspect < h / 2 and len(text.strip()) >= 16:
                 yield [(i, i)], []
     starts = Counter()
-    symbols = list(_symbol_index(page, aspect, note_starts=starts))
+    symbols = list(_symbol_index(page, aspect, starts))
     for key, start, positions in symbols:
         end = _note_end(page, start, aspect)
         end = next((i - 1 for i in range(start + 1, end + 1) if i in starts), end)
@@ -419,13 +359,11 @@ def _span(start, end):
     return f"[{start}]" if start == end else f"[{start}–{end}]"
 
 
-def drawing_hint(batch, intake, lines, *, current: bool | _ListFormat = True, marks=None) -> str:
-    """Budget each sheet independently. Only send complete groups, without copying any tender text."""
-    sheets = _sheets(batch, intake, lines)
-    if not current or current is _ListFormat.NUMBERED:
-        return _legacy_hint(sheets, current, marks)
+def drawing_hint(batch, intake, lines, marks: list) -> str:
+    """Budget each sheet independently. Only send complete groups, without copying any tender text. Add to marks each
+    group's sheet, its key and its places."""
     hints = []
-    for doc, p, page, aspect in sheets:
+    for doc, p, page, aspect in _sheets(batch, intake, lines):
         rows = []
         has_places = False
         remaining = 5120
@@ -439,7 +377,7 @@ def drawing_hint(batch, intake, lines, *, current: bool | _ListFormat = True, ma
             remaining -= size
             rows.append(row)
             has_places |= bool(places)
-            if marks is not None and places:
+            if places:
                 marks.append((doc, p, legend, places))
         if has_places:
             hints.append(f"{doc} s{p}\n" + "".join(rows))
@@ -447,16 +385,6 @@ def drawing_hint(batch, intake, lines, *, current: bool | _ListFormat = True, ma
 
 
 def _pending_marks(marks, answer, lines):
-    if marks and isinstance(marks[0][2], int):
-        # Earlier numbered lists used ungrouped ranges and pooled work and counts.
-        from pipeline.operations import citations
-        cited = citations([answer["krav"], answer["tallies"]])
-        seen = {(doc, p, tuple(box)) for doc, p, i, j, _ in cited for box in lines[doc][p - 1][i - 1:j]}
-        for doc, p, i, j in marks:
-            if not any((doc, p, tuple(box)) in seen for box in lines[doc][p - 1][i - 1:j]):
-                yield doc, p, [(i, j)]
-        return
-
     # Index complete boxes by work row. Exact overprints identify the same position.
     rows = defaultdict(set)
     for index, row in enumerate(answer["krav"]):
@@ -509,14 +437,50 @@ läs alla noter och skilj nya åtgärder från befintligt. Räkna per typ och bl
 
 _READINGS = {"drawing": _DRAWING, "extract_fast": _ORDINARY}
 
+_DEMANDS = """\
+krav är varje åtagande som förfrågningsunderlaget lägger på elentreprenören. Gå igenom varje dokument och varje sida. \
+Varje rad i listan är ett enda åtagande: en sak att utföra, att leverera eller att iaktta. En mening eller en \
+uppräkning som kräver tre saker ger tre rader. Står samma åtagande på flera ställen blir det en rad, med en ref per \
+ställe. Ta också med det som underlaget lägger på någon annan (beställaren, byggentreprenören, en annan installatör) \
+där det gränsar mot elarbetet."""
+
+# The kinds are a fixed list, and two of them name text that only looks like an obligation, so the model can say what a
+# row is. The main contractor has a kind of its own: on a total contract every stored list typed some duties of TE as
+# another party's. A duty TE carries for the whole contract (cleaning, waste, setting out) also gives the electrician's
+# own share as arbete: without that sentence, setting out went from 3 of 5 lists to 0 of 5, and a rebuilt result had
+# 391 h against 418 h. Work and condition part where a sentence fits both: in 25 pairs of stored lists of one request,
+# 183 rows were work or material in one and a condition in the other (17 Dec 2026). A request of a few pages sees
+# neither the rest of its document nor the other documents, so it is not asked whether something is missing there.
+_CATEGORIES = """\
+arbete: något elentreprenören ska utföra, också när underlaget skriver det som ett krav på hur det ska utföras eller \
+som ett à-pris att lämna.
+material: något elentreprenören ska leverera, eller ett krav på det som levereras.
+villkor: något elentreprenören ska iaktta som inte självt är ett arbete eller en leverans, till exempel en tid, ett \
+ansvar eller en regel för anbudet.
+huvudentreprenör: något som underlaget lägger på huvudentreprenören (totalentreprenören, generalentreprenören, TE, \
+GE) när den är en annan part än elentreprenören, och som varken är elarbete, elmaterial eller en annan disciplins \
+arbete. Gäller ett sådant åtagande hela entreprenaden, till exempel städning, avfall, utsättning eller provisorier, \
+är elentreprenörens del för sitt eget arbete dessutom en egen rad av slaget arbete med samma citat.
+annans: något som någon annan än elentreprenören och huvudentreprenören ska göra eller leverera, och en annan \
+disciplins arbete.
+produktdata: det ett produktblad eller en tillverkare anger om en produkt, till exempel en egenskap, ett mått eller \
+en monteringsanvisning. Det lägger inget på elentreprenören utöver att leverera produkten.
+ritningsnot: en anteckning på en annan disciplins ritning (arkitekt, bygg, VVS) som inte lägger något på \
+elentreprenören.
+Text som liknar ett krav men bara är produktdata eller en ritningsnot får det slaget, aldrig arbete eller material.
+Ta också med, som rader av slaget villkor, varje avtalsvillkor som inte redan står som en egen rad. Ett avtalsvillkor \
+är något som avtalet eller de administrativa föreskrifterna bestämmer och som kan kosta entreprenören pengar eller \
+tid eller lägga en risk på den, också när underlaget riktar det till entreprenören i allmänhet, totalentreprenören \
+eller underentreprenörer. Gå igenom varje sida av avtalet, de administrativa föreskrifterna och anbudsformuläret, och \
+varje annat ställe där ett villkor står. Ett villkor med eget belopp, egen tid eller eget ansvar är en egen rad. Ta \
+också med ett villkor som underlaget självt lämnar öppet, med en mening som säger att det bestäms senare, enligt \
+överenskommelse eller senare besked, eller som lämnar en uppgift tom: säg i text vad som är öppet och citera den \
+meningen. För ett villkor är q hela den mening där just det villkoret står, kopierad exakt ur den sidans text, också \
+när meningen går över flera rader."""
+
 _PAGES = """Läs alla visade sidor, även kopior och sidor utan krav. Använd bara uppgifter från dessa sidor.
 Läs tabeller rad för rad mot rätt kolumn, enhet, fotnot och fortsättningssida. Skilj delmängder från summor.
 Bevara alternativ, undantag och motstridiga uppgifter med egna belägg. Svara med krav, sidor, docs och tallies."""
-
-_SHARED = """Skriv kort på svenska. Ange aktör, handling, objekt, läge och avgörande mängd eller villkor i text.
-Håll platser, arbeten, leveranser och ansvar isär. Bara krav med exakt samma uppsättning citat får dela refs.
-Ange det första med text och cat, varje ytterligare krav som eget objekt i also med egen text och cat.
-Vid olika belägg skriv separata rader i krav. Korta formuleringen, behåll varje åtagande."""
 
 _SEPARATE = """Skriv varje åtagande i en egen kravrad med text, cat och egna refs, även för upprepade svarsfält.
 Ange vem som gör vad och var. Ta med villkorets utlösande händelse, tidsfrist, gränsvärde, enhet och undantag
@@ -526,13 +490,15 @@ Skilj montage från föreskriven materiel. Bevara per variant beteckning, fabrik
 tillbehör när de krävs. Kontrollera vem som levererar. En montageplats bevisar inget inköpsansvar.
 Stäm av per rum vilka funktioner, värden och undantag som gäller. Skriv kraven i text även när de står i refs."""
 
-_DRAWING_REFS = """Citera läget, teckenförklaringen och hela tillhörande noten i samma kravrads refs."""
-_ROUTES = f"""Följ varje stråk, även avbrott och nivåbyten. Ange typ, dimension, läge och gränser även utan längd.
+_ROUTES = """Följ varje stråk, även avbrott och nivåbyten. Ange typ, dimension, läge och gränser även utan längd.
 Kontrollera ett blad i taget. Eventuella radförslag visar förklaring och not → lokala rader (x,y i procent
 från övre vänster). ? saknar säker koppling. Följ pilarna i bilden och kontrollera även omärkta stråk.
-Skriv varje bekräftat arbete i krav. {_DRAWING_REFS}
+Skriv varje bekräftat arbete i krav. Citera läget, teckenförklaringen och hela tillhörande noten i samma kravrads refs.
 Ett antal i tallies ersätter inget arbete. Citera varje räknat läge i tallies.refs. Anta aldrig antal eller längd
 från textträffar, övertryck eller legender."""
+
+_STATED = ("För angivna mängder i vanlig text, citera hela raden i src när plats, arbetsmoment, vara, utförande, "
+           "antal och enhet står tillsammans.")
 
 _EVIDENCE = """Citera direkt i refs, src och guide med d, p, line, endLine och q. Kopiera q ur den numrerade sidtexten,
 aldrig ur bilden eller etikettlistan. Kontrollera första och sista radnumret mot just det utdraget.
@@ -554,20 +520,11 @@ ritningen bara är vägledande för den mängden. Ritningens status eller skede 
 Bevara en sådan begränsning även som villkor i krav när den gäller fler blad."""
 
 
-def instruction(task: str, base: str, *, quality: bool = False) -> str:
-    """Keep the integrated definitions of responsibilities, categories and contract terms."""
-    # Replace the ordinary row example and page contract, which ask for a different wire format.
-    scope, _, rest = base.partition("\nVarje rad är ")
-    categories = rest.partition("\n")[2].partition("\nsidor har en rad")[0]
+def instruction(task: str) -> str:
     guide = "Sätt guide till null" if task == "drawing" else "Utelämna guide"
-    rows = _SEPARATE if quality else _SHARED
-    if quality and task == "drawing":
-        rows += "\n" + _ROUTES
-    elif quality:
-        rows += ("\nFör angivna mängder i vanlig text, citera hela raden i src när plats, arbetsmoment, vara, "
-                 "utförande, antal och enhet står tillsammans.")
-    return (f"{_READINGS[task]}\n\n{scope}\nAnge slag i cat enligt följande.\n{categories}\n\n"
-            f"{_PAGES}\n\n{rows}\n\n{_EVIDENCE} {guide} om sådan vägledning saknas.")
+    rows = _ROUTES if task == "drawing" else _STATED
+    return (f"{_READINGS[task]}\n\n{_DEMANDS}\nAnge slag i cat enligt följande.\n{_CATEGORIES}\n\n"
+            f"{_PAGES}\n\n{_SEPARATE}\n{rows}\n\n{_EVIDENCE} {guide} om sådan vägledning saknas.")
 
 
 def _copy(task: str, answer: dict) -> dict:
@@ -584,12 +541,6 @@ def expand(task: str, answer: dict) -> dict:
         pages.setdefault(page["d"], []).append({"p": page["p"], "summary": page["summary"]})
     for doc in result["docs"]:
         doc["pages"] = pages.get(doc["id"], [])
-    rows = []
-    for row in result["krav"]:
-        rows.append(row)
-        for extra in row.pop("also", []):
-            rows.append({**extra, "refs": deepcopy(row["refs"])})
-    result["krav"] = rows
     for tally in result["tallies"]:
         tally["posts"] = []
         if task == "extract_fast":
@@ -597,7 +548,7 @@ def expand(task: str, answer: dict) -> dict:
     return result
 
 
-def compact(task: str, canonical: dict, *, quality: bool = False) -> dict:
+def compact(task: str, canonical: dict) -> dict:
     """Offline only. Keep the original sidor summary for both roles and preserve the order of requirements."""
     result = _copy(task, canonical)
     pages = Counter()
@@ -605,14 +556,6 @@ def compact(task: str, canonical: dict, *, quality: bool = False) -> dict:
         pages.update((doc["id"], p["p"]) for p in doc.pop("pages"))
     if pages != Counter((p["d"], p["p"]) for p in result["sidor"]):
         raise ValueError("mismatched page summaries")
-    rows = []
-    for row in result["krav"]:
-        if not quality and rows and row["refs"] and row["refs"] == rows[-1]["refs"]:
-            del row["refs"]
-            rows[-1].setdefault("also", []).append(row)
-        else:
-            rows.append(row)
-    result["krav"] = rows
     for tally in result["tallies"]:
         if tally.pop("posts") != []:
             raise ValueError("premature post links")

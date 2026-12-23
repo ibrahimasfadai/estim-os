@@ -8,7 +8,7 @@ from pipeline.intake import MASK
 from pipeline.operations import require
 
 
-def validate_section(answer: dict, frame: dict, key: str, *, material_ids: set[str] | None = None) -> None:
+def validate_section(answer: dict, frame: dict, key: str, material_ids: set[str]) -> None:
     """Run after the section's ID, quantity, range and percentage dependency checks, inside its retry."""
     planned = {o["nr"]: o["krav"] for o in frame["outline"] if o["sec"] == key}
     for post in answer["posts"]:
@@ -19,12 +19,11 @@ def validate_section(answer: dict, frame: dict, key: str, *, material_ids: set[s
                     "a percentage needs a rate and a base, not a quantity")
         else:
             require("pctOf" not in post, "percentage base on a regular post")
-    if material_ids is not None:
-        for item in answer["products"]:
-            linked = item["materialIds"]
-            scope = {k for nr in item["posts"] for k in planned[nr]}
-            require(len(linked) == len(set(linked)) and set(linked) <= material_ids & scope,
-                    "repeated or out-of-scope material ID")
+    for item in answer["products"]:
+        linked = item["materialIds"]
+        scope = {k for nr in item["posts"] for k in planned[nr]}
+        require(len(linked) == len(set(linked)) and set(linked) <= material_ids & scope,
+                "repeated or out-of-scope material ID")
 
 
 def _source(ref):
@@ -77,7 +76,7 @@ def _supported_materials(bundle: dict, duplicates: set) -> dict[str, dict[str, s
     return supported
 
 
-def _purchase_gaps(bundle: dict, quality: bool) -> dict[str, list[str]]:
+def _purchase_gaps(bundle: dict) -> dict[str, list[str]]:
     """Track coverage, not the correctness of article choice or quantity. Never infer supply from installation.
 
     Before check.take, posts carry the demand IDs. Afterwards, demands carry the post numbers.
@@ -89,22 +88,18 @@ def _purchase_gaps(bundle: dict, quality: bool) -> dict[str, list[str]]:
             due[nr].add(k)
     for p in bundle["posts"]:
         due[p["nr"]].update(material.keys() & p.get("krav", []))
-    if quality:
-        duplicates = {p["id"] for group in _duplicate_purchases(bundle["products"]) for p in group}
-        supported = _supported_materials(bundle, duplicates)
+    duplicates = {p["id"] for group in _duplicate_purchases(bundle["products"]) for p in group}
+    supported = _supported_materials(bundle, duplicates)
     for product in bundle["products"]:
         for nr in product["posts"]:
-            if quality:
-                due[nr].difference_update(supported[product["id"]])
-            elif (product["q"] or 0) > 0:  # Older answers carry post links only.
-                due[nr].clear()
+            due[nr].difference_update(supported[product["id"]])
     return {p["nr"]: sorted(due[p["nr"]]) for p in bundle["posts"]
             if not p.get("outside") and p["lvl"] != "EXT" and due[p["nr"]]}
 
 
-def unavailable(bundle: dict, *, quality: bool = False) -> dict[str, str]:
+def unavailable(bundle: dict) -> dict[str, str]:
     """Same coverage rule for the delivered checklist and final audit. Never subtract partial hours."""
-    return _unavailable(bundle, _purchase_gaps(bundle, quality))
+    return _unavailable(bundle, _purchase_gaps(bundle))
 
 
 def _unavailable(bundle: dict, gaps: dict) -> dict[str, str]:
@@ -475,8 +470,8 @@ def _unassigned(draft, extracted, routes, review):
     return grouped
 
 
-def finalize(draft: dict, advice: dict, issues: list, extracted: list | None = None, *, quality: bool = False,
-             tally_trace: dict | None = None, drawing_reviews=(), corrections: dict | None = None) -> dict:
+def finalize(draft: dict, advice: dict, issues: list, extracted: list, tally_trace: dict, *, drawing_reviews: list,
+             corrections: dict) -> dict:
     """Keep all delivered work, make open questions visible and recheck the parallel checklist against delivery."""
     posts = {p["nr"]: p for p in draft["posts"]}
     flags = {f["id"]: f for f in draft["flags"]}
@@ -496,7 +491,7 @@ def finalize(draft: dict, advice: dict, issues: list, extracted: list | None = N
     disputed = set(advice.get("priceReview", [])) - assigned
     for row in draft["krav"]:
         k = row["id"]
-        if quality and row["cat"] in PRICED and k not in assigned:
+        if row["cat"] in PRICED and k not in assigned:
             disputed.add(k)
         if k in disputed:
             review(f"price-{k}", f"Ska {k} prissättas?", f"Kravet saknar kalkylpost. {row['text']}", [], row["refs"])
@@ -506,7 +501,7 @@ def finalize(draft: dict, advice: dict, issues: list, extracted: list | None = N
                    internal=False)
 
     products = {p["id"]: p for p in draft["products"]}
-    for step, change in sorted((corrections or {}).items()):
+    for step, change in sorted(corrections.items()):
         for key in change.get("links", ()):
             item = products[f"{step.removeprefix('posts-')}/{key}"]
             review(f"link-{item['id']}", f"Kontrollera inköpet av {item['name']}", "", item["posts"], item["refs"],
@@ -516,35 +511,29 @@ def finalize(draft: dict, advice: dict, issues: list, extracted: list | None = N
                         and t["n"] is not None and (t.get("src") or t["refs"]))
     uses, planned = defaultdict(list), defaultdict(set)
     deferred = set()
-    grouped = set()
-    if tally_trace is not None:
-        grouped = _unassigned(draft, extracted or [], tally_trace["observations"], review)
-        # Bind to this observation before check replaces the tallies with count rows. Matching some
-        # other observation of the same post cannot justify a swapped or invented index.
-        origins = {tally_key(t): route["index"]
-                   for t, route in zip(extracted or [], tally_trace["observations"], strict=True)
-                   if route["status"] in ("matched", "contextual") and not t.get("quantityReason")}
-        for item in draft["tallies"]:
-            for nr in item["posts"]:
-                uses[nr].append(item)
-            if quality:
-                item["_origin"] = origins.get(tally_key(item), 0)
-                if "part" in item:
-                    deferred.add(item["_origin"])
-        for entry in tally_trace["observations"]:
-            for nr in entry["posts"]:
-                planned[nr].add(entry["index"])
+    observations = tally_trace["observations"]
+    grouped = _unassigned(draft, extracted, observations, review)
+    # Bind to this observation before check replaces the tallies with count rows. Matching some
+    # other observation of the same post cannot justify a swapped or invented index.
+    origins = {tally_key(t): route["index"] for t, route in zip(extracted, observations, strict=True)
+               if route["status"] in ("matched", "contextual") and not t.get("quantityReason")}
+    for item in draft["tallies"]:
+        for nr in item["posts"]:
+            uses[nr].append(item)
+        item["_origin"] = origins.get(tally_key(item), 0)
+        if "part" in item:
+            deferred.add(item["_origin"])
+    for entry in observations:
+        for nr in entry["posts"]:
+            planned[nr].add(entry["index"])
     unresolved = []
-    for i, t in enumerate(extracted or [], 1):
+    for i, (t, route) in enumerate(zip(extracted, observations, strict=True), 1):
         key = tally_key(t)
-        route = tally_trace["observations"][i - 1] if tally_trace is not None else None
-        if route and route["status"] == "reference":
+        if route["status"] == "reference":
             continue
         problem = ""
         if delivered[key]:
             delivered[key] -= 1
-            if not route:
-                continue
             if route["status"] in ("matched", "contextual"):
                 if len(route["delivered"]) == 1 and i in deferred:
                     # Only explicit parts carry guides through the count table. Keep the original flag
@@ -558,30 +547,28 @@ def finalize(draft: dict, advice: dict, issues: list, extracted: list | None = N
             continue
         refs = [r for r in (t.get("src"), *t["refs"], t.get("guide")) if r]
         value = t["n"] if t["n"] is not None else "okänt antal"
-        detail, numbers = "Kontrollera hur antalet ingår i kalkylen.", []
-        if route:
-            numbers = list(dict.fromkeys(route["posts"] + route["delivered"]))
-            if route["why"]:
-                detail = f"Föreslaget undantag – {route['why']} Kontrollera mot källan innan antalet undantas."
-            elif route["posts"]:
-                detail = f"Föreslagna poster – {', '.join(route['posts'])}. Kontrollera mängd och fördelning."
-            elif route["status"] == "unsourced":
-                detail = "Källa saknas. Kontrollera antalet i originalet innan det används."
-            if route["delivered"]:
-                detail += f" Antalet kopplades till {', '.join(route['delivered'])}. "
-                detail += problem or "Kontrollera eventuell dubbelräkning."
+        detail = "Kontrollera hur antalet ingår i kalkylen."
+        numbers = list(dict.fromkeys(route["posts"] + route["delivered"]))
+        if route["why"]:
+            detail = f"Föreslaget undantag – {route['why']} Kontrollera mot källan innan antalet undantas."
+        elif route["posts"]:
+            detail = f"Föreslagna poster – {', '.join(route['posts'])}. Kontrollera mängd och fördelning."
+        elif route["status"] == "unsourced":
+            detail = "Källa saknas. Kontrollera antalet i originalet innan det används."
+        if route["delivered"]:
+            detail += f" Antalet kopplades till {', '.join(route['delivered'])}. "
+            detail += problem or "Kontrollera eventuell dubbelräkning."
         review(f"tally-{i}", f"Kontrollera antal för {t['what']}",
                f"Första läsningen gav {value}. {detail} {t['how']}", numbers, refs)
 
     demands = {row["id"]: row["refs"] for row in draft["krav"]}
-    gaps = _purchase_gaps(draft, quality)
+    gaps = _purchase_gaps(draft)
     missing = _unavailable(draft, gaps)
-    problems = {"purchase": "Materialet saknar en inköpsrad med mängd.",
-                "zero": "Mängden eller tiden är noll. Kontrollera hur arbetet är prissatt.",
+    problems = {"zero": "Mängden eller tiden är noll. Kontrollera hur arbetet är prissatt.",
                 "base": "Beräkningsunderlaget för procentsatsen är ofullständigt."}
     for nr, post in posts.items():
         refs = post.get("qtyRefs") or post["refs"] or [r for k in post["krav"] for r in demands[k]]
-        if quality and nr in gaps:
+        if nr in gaps:
             detail = "Kontrollera inköpsrad, mängd och källa för " + ", ".join(gaps[nr]) + "."
             evidence = [r for k in gaps[nr] for r in demands[k]]
             review(f"purchase-{nr}", f"Kontrollera inköp för {nr}", detail, [nr], evidence)
@@ -612,6 +599,6 @@ def finalize(draft: dict, advice: dict, issues: list, extracted: list | None = N
     total = hours(draft["posts"])[0]
     require(math.isfinite(total), "invalid total hours")
     return {"hours": total, "checklist": changed, "price_review": sorted(disputed),
-            **({"missing_materials": gaps} if quality else {}),
+            "missing_materials": gaps,
             "unavailable": missing, "assumptions": assumptions, "unresolved_tallies": unresolved,
             "review": [{k: issue[k] for k in ("id", "reason", "posts")} for issue in issues]}

@@ -7,9 +7,9 @@ import sys
 from pathlib import Path
 
 import pytest
+from reader import pdf
 from test_managed_service import authorize, grant, once, status, uploaded
 from test_membership import firm, member
-from test_rerun import pdf
 
 from ai_gateway import fake
 from api import objects

@@ -2,8 +2,9 @@
 
 The managed gateway rejects file and model requests until a worker can prove access to a current attempt.
 A caller token, a run name and a SHA-256 digest grant no access to managed files.
-The reader protocol below applies only to the bucket name `<project>-ai-gateway-files`, which only a local run and the
-tests use.
+The older protocol below, `/generate/` and `/files/` with a caller token, applies only to the bucket name
+`<project>-ai-gateway-files`. No reader uses it any more, only the tests and a local run by hand. Where it says the
+reader, it means the caller it was written for.
 
 Every model request of estim-os goes through the AI gateway, what others call an LLM gateway: a small service on Cloud
 Run. It counts what each request costs against a limit per day and a limit per month, and refuses when one is reached or
@@ -23,8 +24,7 @@ how it is deployed.
 ## How a request goes
 
 `POST /generate/<model>` takes a generateContent body. The caller sends `Authorization: Bearer <AI_GATEWAY_TOKEN>` and
-names its run and step in `X-Run` and `X-Step`. The reader (`pipeline/read.py`) does this with `AI_GATEWAY_URL` and
-`AI_GATEWAY_TOKEN` from `$ESTIM_DATA/.env`. The AI gateway checks the token before it reads the body, and reads no body
+names its run and step in `X-Run` and `X-Step`. The AI gateway checks the token before it reads the body, and reads no body
 longer than the route takes: 4 MiB on this route, over ten times the largest request the reader had sent by 15 Dec
 2026, and 16 MiB, the reader's piece, on the file routes. A longer one gets HTTP 413 unread. `GET /name` answers a
 caller with the token the name Cloud Run runs the AI gateway as.
@@ -43,7 +43,7 @@ caller with the token the name Cloud Run runs the AI gateway as.
    with. Each segment holds up to 65,536 output tokens
    ([Carbon](https://docs.cloud.google.com/gemini/platform/models/gemini/4-carbon) allows 32,768 without streaming).
    The reader asks for the next with the same
-   request and that token. `tests/test_rerun.py` checks every request of a reading against it.
+   request and that token.
 2. Paused: refuse.
 3. The request names each file of the tender as `{"inline_data": {"mime_type", "sha256"}}`. If the AI gateway lacks one
    (see The files), it answers HTTP 409 with the header `X-AI-Gateway: missing` and a text that names each it lacks;
@@ -69,10 +69,8 @@ caller with the token the name Cloud Run runs the AI gateway as.
 
 A refusal is HTTP 429 with the header `X-AI-Gateway: refused` and a text that tells the caller to stop. It holds no
 amount. Even if Firestore fails to confirm the refusal line, the caller still gets the stop.
-The reader stops the run at once and tries nothing again. `--run-id` continues it later. A 429 from Google
-reaches the caller as Google gave it, without the header, and the reader tries it again as before. The plain 429 with
-`Retry-After` is the AI gateway's wait: the reader waits that long and asks again without counting a try, four hours
-at most in all.
+The caller stops and tries nothing again. A 429 from Google reaches the caller as Google gave it, without the header.
+The plain 429 with `Retry-After` is the AI gateway's wait: the caller waits that long and asks again.
 
 The day and the month are Stockholm's. Today's limit resets at midnight by itself.
 
@@ -266,7 +264,7 @@ DAY_LIMIT_USD=<dollars> MONTH_LIMIT_USD=<dollars> DAY_STEP_USD=<dollars> GOOGLE_
 PORT=8811 .venv/bin/python -I ai_gateway/serve.py
 ```
 
-Then `AI_GATEWAY_URL=http://127.0.0.1:8811 AI_GATEWAY_TOKEN=caller .venv/bin/python -I pipeline/run.py <tender> <slug>`,
-and open http://localhost:8811. The fake model answers `{}` to every step, and the fake bucket keeps the files in
-memory. The bucket is named `<project>-ai-gateway-files`, which makes this the pilot gateway that `pipeline/run.py`
-reads through. Under any other name the gateway is managed and refuses `/files/` and `/generate/` with 403.
+Then open http://localhost:8811, and ask the model as in How a request goes with the token `caller`. The fake model
+gives an empty answer of the request's schema, and the fake bucket keeps the files in memory. The bucket's name makes
+this a gateway of the older protocol. Under any other name than `<project>-ai-gateway-files` the gateway is managed and
+refuses `/files/` and `/generate/` with 403. `./dev` starts a managed one with everything around it.

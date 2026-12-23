@@ -93,7 +93,7 @@ class Attempt:
     suffix: str
     files: list[dict]
     verified: dict
-    on_lease_loss: Callable[[], None]
+    on_lease_loss: Callable[[int], None]
 
     @property
     def key(self):
@@ -125,7 +125,8 @@ class Attempt:
                     if not retry and isinstance(error, psycopg.OperationalError) and not self.db.closed:
                         retry = True
                         continue
-                    self.on_lease_loss()
+                    # A refusal is a clean end, as in deliver: the job has stopped, or this ticket lost it.
+                    self.on_lease_loss(0 if isinstance(error, psycopg.errors.InsufficientPrivilege) else 1)
                     return  # Access and lease are checked again at every dispatch and commit.
 
         thread = threading.Thread(target=maintain, daemon=True)

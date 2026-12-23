@@ -118,6 +118,7 @@ test('an upload whose connection breaks waits in the list, and goes on when the 
   await expect(row).toContainText('Ladda upp underlaget')
   await row.click()
   await expect(page).toHaveURL(/\/nytt\/.+/)
+  await expect(page.getByText('5 filer', { exact: true })).toBeVisible()
   await picture(page, 'upload-again')
   await send(page)
   await expect(page.getByRole('link', { name: 'Öppna kalkylen' })).toBeVisible({ timeout: 30_000 })

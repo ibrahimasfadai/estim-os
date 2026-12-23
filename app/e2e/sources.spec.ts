@@ -1,6 +1,6 @@
 // From a number to the page it comes from: the Källpanel, Underlag, Leveranskrav and Sök.
 import { type Page } from '@playwright/test'
-import { expect, open, picture, READ, test } from './product'
+import { drawn, expect, open, picture, READ, test } from './product'
 
 /** The marked box is in sight and lies on the quoted line: how far down the page the line starts, in percent. */
 async function marked(page: Page, sheet: string, line: number) {
@@ -11,6 +11,7 @@ async function marked(page: Page, sheet: string, line: number) {
     return s && f && Math.abs((f.y - s.y) / s.height * 100 - line) < 1
   }, sheet).toBe(true)
   await expect(panel.getByTestId('source-page').locator('[data-focus="true"]').first()).toBeInViewport({ ratio: 1 })
+  await drawn(panel.getByTestId('source-page'))
 }
 
 test('a post\'s source is the page it is quoted from with the words marked, in a text, in a list and on a scan', async ({ page }) => {
@@ -36,6 +37,7 @@ test('the drawing opens with a ring around each lamp counted, and leads back to 
   await page.getByTestId('drawn-2.1').getByRole('button', { name: 'E-10 · 4 st' }).click()
   await expect(page).toHaveURL(/\/underlag\?doc=D3&page=1/)
   await expect(page.getByTestId('ul-view').locator('[data-focus="true"]')).toHaveCount(4)
+  await drawn(page.getByTestId('ul-view'))
   await picture(page, 'drawing')
   await page.getByRole('button', { name: /^Tillbaka till Kalkyl/ }).click()
   await expect(page.getByTestId('kallpanel')).toContainText('Post 2.1')

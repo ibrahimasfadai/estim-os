@@ -4,7 +4,7 @@
 import { test } from '@playwright/test'
 import ExcelJS from 'exceljs'
 import { readFileSync } from 'node:fs'
-import { download, expect, logIn, picture, send, TENDER } from './product'
+import { download, drawn, expect, logIn, picture, send, TENDER } from './product'
 
 test('an estimator logs in, uploads a tender, waits, opens the estimate, sees a source and downloads the calculation', async ({ page }) => {
   await page.goto('/logga-in')
@@ -26,7 +26,7 @@ test('an estimator logs in, uploads a tender, waits, opens the estimate, sees a 
   const panel = page.getByTestId('kallpanel')
   const source = panel.getByTestId('source-page')
   await expect(source.locator('[data-focus="true"]')).toBeInViewport()
-  await expect.poll(() => source.locator('img').first().evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0)
+  await drawn(source)
   await picture(page, 'source')
 
   // The tender does not say how many fans there are. The calculation is not downloaded until the estimator has.
@@ -34,8 +34,9 @@ test('an estimator logs in, uploads a tender, waits, opens the estimate, sees a 
   await expect(page.getByTestId('export-xlsx')).toHaveCount(0)
   await page.getByTestId('export-open').click()
   await expect(page).toHaveURL(/\/komplettera/)
-  await picture(page, 'komplettera')
   const missing = page.getByTestId('komp-3.1').getByRole('textbox')
+  await expect(missing).toBeVisible()
+  await picture(page, 'komplettera')
   await missing.fill('2')
   await missing.press('Enter')
   await expect(missing).toHaveCount(0)

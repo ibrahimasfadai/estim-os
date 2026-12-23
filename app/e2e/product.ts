@@ -1,6 +1,6 @@
 // What the browser tests share: the invented person and tender, a page that is logged in, the upload, a picture, and a
 // word to the two stand-ins. ./dev prints where those listen, and playwright.config.ts puts it in the environment.
-import { test as base, expect, type Page } from '@playwright/test'
+import { test as base, expect, type Locator, type Page } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
 
 export { expect }
@@ -21,9 +21,16 @@ export const model = (what: { hold?: string[]; spoil?: string[] }) => say(proces
 /** What Google's log-in service is told (tests/standin_identity.py). */
 export const google = (what: object) => say(`${process.env.LOGIN}/standin`, what)
 
-/** What the page shows once it has faded in. */
-export const picture = (page: Page, name: string) =>
-  page.screenshot({ path: fileURLToPath(new URL(`./out/${name}.png`, import.meta.url)), animations: 'disabled' })
+/** What the page shows once it has faded in. A spinner never ends, so nothing waits for one. */
+export async function picture(page: Page, name: string) {
+  await page.evaluate(() => Promise.all(document.getAnimations()
+    .filter((a) => a.effect?.getComputedTiming().endTime !== Infinity).map((a) => a.finished.catch(() => null))))
+  await page.screenshot({ path: fileURLToPath(new URL(`./out/${name}.png`, import.meta.url)) })
+}
+
+/** The tender's page itself is there, and not only the boxes on it. */
+export const drawn = (view: Locator) =>
+  expect.poll(() => view.locator('img').first().evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0)
 
 export async function logIn(page: Page, email = EMAIL, password = PASSWORD) {
   await page.getByLabel('E-post', { exact: true }).fill(email)

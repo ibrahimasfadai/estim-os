@@ -1,5 +1,5 @@
 // The finished estimate: what it says of its own numbers, and the estimator's changes to them.
-import { expect, open, picture, READ, read, test, type } from './product'
+import { drawn, expect, open, picture, READ, read, test, type } from './product'
 
 test('the estimate says how many hours, which quantities the tender does not give, and what was not read', async ({ page }) => {
   await page.goto(`${READ}/oversikt`)
@@ -22,6 +22,7 @@ test('the estimate says how many hours, which quantities the tender does not giv
   await page.goto(`${READ}/moment?sel=p:3.1`)
   await expect(page.getByTestId('post-3.1')).toContainText('– st')
   await expect(page.getByTestId('kallpanel')).toContainText('Saknar mängd')
+  await drawn(page.getByTestId('source-page'))
   await picture(page, 'moment')
   await page.goto(`${READ}/moment?mangd=antagen`)
   await expect(page.getByTestId(/^post-\d/)).toHaveCount(2)
@@ -57,6 +58,7 @@ test('a quantity the estimator changes or confirms is theirs, counts at once and
   await page.unroute('**/review/correct')
   await page.reload()
   await expect(qty).toHaveValue('14')
+  await drawn(panel.getByTestId('source-page'))
   await picture(page, 'changed')
   await panel.getByRole('button', { name: 'Återställ' }).click()
   await expect(row).toContainText('12 st × 0,5 h = 6 h')
@@ -68,6 +70,7 @@ test('a quantity the estimator changes or confirms is theirs, counts at once and
   await expect(panel.getByText('Satt av dig').first()).toBeVisible()
   await page.goto(`${project}/moment?sel=p:2.1`)
   await expect(panel.getByTestId('drawn-2.1')).toContainText('Ritningen visar 4 st')
+  await drawn(panel.getByTestId('source-page'))
   await picture(page, 'drawn')
   await panel.getByRole('button', { name: 'Bekräfta 4 st' }).click()
   await expect(page.getByTestId('post-2.1')).toContainText('4 st × 0,5 h = 2 h')

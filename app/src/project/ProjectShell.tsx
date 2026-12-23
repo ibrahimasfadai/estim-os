@@ -1,7 +1,6 @@
 // Owner: U1. Layout: tab content (main) + Källpanel with splitter. Tabs are fixed file paths.
 import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react'
 import { useParams, Navigate } from 'react-router'
-import { isProjectId } from '../projects'
 import type { ProjectId } from '../types/bundle'
 import { ProjectProvider } from './context'
 import { ExportDialog } from './ExportDialog'
@@ -34,7 +33,7 @@ export default function ProjectShell() {
   const setPeek = useShellUi((s) => s.setPanelPeek)
   // an empty panel opened from the header belongs to the tabs that offer it
   useEffect(() => { if (!PANEL_TABS.includes(tab ?? '')) setPeek(false) }, [tab, setPeek])
-  if (!isProjectId(id)) return <Navigate to="/projekt" replace />
+  if (!id) return <Navigate to="/projekt" replace />
   if (!loaded) return <Skeleton />
   if (job && !done) return <ManagedReading key={job.run_id} entry={job} />
   if (done) {

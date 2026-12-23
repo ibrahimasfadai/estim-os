@@ -1,4 +1,4 @@
-// With the backend: whether the estimator's changes are stored.
+// Whether the estimator's changes are stored.
 import { StatusGlyph } from '../ui/StatusGlyph'
 import { runOf } from '../projects'
 import { discardReplaced, mine, useSync } from '../state/sync'

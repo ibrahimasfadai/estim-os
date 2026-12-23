@@ -1,7 +1,7 @@
 // Owner: U1. Bundle loading hooks for the shell, list and reading screens (outside ProjectProvider).
 import { useEffect, useMemo, useState } from 'react'
 import type { ProjectBundle, ProjectId } from '../types/bundle'
-import { isProjectId, loadBundle, sessionMap } from '../projects'
+import { loadBundle, sessionMap } from '../projects'
 import { useReadings } from './readings'
 
 const done = sessionMap<ProjectId, ProjectBundle>()
@@ -19,7 +19,7 @@ export function useNamedBundle(b: ProjectBundle | null): ProjectBundle | null {
 }
 
 export function useBundle(id: string | null | undefined): ProjectBundle | null {
-  const pid = isProjectId(id ?? undefined) ? (id as ProjectId) : null
+  const pid = id || null
   const [b, setB] = useState<ProjectBundle | null>(pid ? done.get(pid) ?? null : null)
   useEffect(() => {
     if (!pid) { setB(null); return }

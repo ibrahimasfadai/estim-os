@@ -116,7 +116,7 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
   if (!useCanEdit(id) || !open) return null
   const ex = st.ex ?? {}
   const xlsx = async () => {
-    await runExport('xlsx-calc', b, calc, st)
+    await runExport(b, calc)
     patch(id, (s) => { s.ex = { ...s.ex, xl: true } })
   }
   const csv = () => {

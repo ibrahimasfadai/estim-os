@@ -2,16 +2,15 @@
 import { Calculator, ShoppingCart, FilePenLine, LayoutGrid, Ruler, ScanLine, Settings, Upload, type LucideIcon } from 'lucide-react'
 import { matchPath } from 'react-router'
 import type { TabKey } from '../project/ProjectShell'
-import { tabShown } from '../lib/truth'
 
 export interface TabDef { key: TabKey; label: string; Icon: LucideIcon }
 
 /** The tabs a private reading that is done opens. Frågor och risker and Komplettera are their own, and in no
  * navigation, as in the reference design (map §16, §17): links lead there. A run this browser keeps lists its questions
- * on Anbud. */
+ * on Anbud, and has nothing true for Inställningar. */
 export const DELIVERED_TABS: readonly TabKey[] = ['oversikt', 'underlag', 'krav', 'moment', 'inkop', 'mangder', 'anbud', 'fragor', 'installningar', 'komplettera']
 /** Whether a project opens a tab: a private reading that is done, or a run this browser keeps. */
-export const tabOpen = (key: TabKey, delivered: boolean) => (delivered ? DELIVERED_TABS.includes(key) : key !== 'fragor' && tabShown(key))
+export const tabOpen = (key: TabKey, delivered: boolean) => (delivered ? DELIVERED_TABS.includes(key) : key !== 'fragor' && key !== 'installningar')
 /** The tabs that offer the Källpanel from the header. */
 export const PANEL_TABS: readonly string[] = ['moment', 'mangder', 'fragor']
 
@@ -37,7 +36,6 @@ export const projectPath = (p: Openable) => (p.upload ? `/nytt/${p.id}` : `/p/${
 export type Where =
   | { kind: 'home' }
   | { kind: 'list' }
-  | { kind: 'group' }
   | { kind: 'upload' }
   | { kind: 'project'; id: string; tab: string }
 
@@ -46,7 +44,6 @@ export function where(pathname: string): Where {
   if (m?.params.id) return { kind: 'project', id: m.params.id, tab: m.params.tab ?? 'oversikt' }
   const m1 = matchPath('/p/:id', pathname)
   if (m1?.params.id) return { kind: 'project', id: m1.params.id, tab: 'oversikt' }
-  if (pathname.startsWith('/koncern')) return { kind: 'group' }
   if (pathname.startsWith('/projekt')) return { kind: 'list' }
   if (pathname.startsWith('/nytt')) return { kind: 'upload' }
   return { kind: 'home' }

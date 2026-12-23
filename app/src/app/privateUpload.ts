@@ -1,6 +1,6 @@
 // A private upload: the browser hashes the tender's files and opens the upload, sends each 4 MiB part the server does
 // not hold yet, and seals it, which starts the reading. The server checks every part against its hash.
-import { API, api } from '../projects'
+import { api } from '../projects'
 import { baseName, type Drop } from './upload'
 
 const CHUNK = 4 << 20
@@ -24,7 +24,7 @@ const TOO_LARGE = 'Underlaget är över 4 GB.'
 async function request(path: string, signal: AbortSignal, init?: RequestInit) {
   signal.throwIfAborted()
   if (globalThis.document?.body.hidden) throw new DOMException('The page is leaving.', 'AbortError')
-  const response = await api(`${API}/api/${path}`, { ...init, signal }, '/nytt?avslutad')
+  const response = await api(`/api/${path}`, { ...init, signal }, '/nytt?avslutad')
   if (response.ok) return response
   const { status } = response
   if (status >= 500 || status === 408 || status === 429) throw new Error('transfer interrupted')

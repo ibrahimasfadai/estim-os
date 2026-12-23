@@ -7,7 +7,7 @@ import { useLocation, useNavigate } from 'react-router'
 import { Search as SearchIcon } from 'lucide-react'
 import type { LinesFile, ProjectBundle, ProjectId } from '../types/bundle'
 import type { Review } from '../types/review'
-import { api, isProjectId, loadBundle, loadManifest, runPath } from '../projects'
+import { api, loadBundle, loadManifest, runPath } from '../projects'
 import { showPanel, useProj, useStore } from '../state/store'
 import { useNamedBundle } from '../app/data'
 import { doneRun, useReadingOf, useReadings } from '../app/readings'
@@ -30,7 +30,7 @@ function useSearchTarget(): ProjectId | null {
   const w = where(useLocation().pathname)
   const added = useStore((s) => s.added)
   const loaded = useReadings((s) => s.loaded)
-  const here = w.kind === 'project' && isProjectId(w.id) ? w.id : undefined
+  const here = w.kind === 'project' ? w.id : undefined
   const reading = useReadingOf(here)
   const done = useReadings((s) => (here ? doneRun(s, here) : undefined))
   if (!loaded) return null

@@ -1,31 +1,18 @@
 /**
- * Export entry point. Light: each exporter (and its library) loads with a dynamic import on click.
+ * Export entry point. Light: the exporter (and its library) loads with a dynamic import on click.
  */
 import type { ProjectBundle } from '../types/bundle'
 import type { CalcResult } from '../types/calc'
-import type { ProjState } from '../state/store'
-import { anbudModel, type ExportKind } from './model'
+import { anbudModel } from './model'
 import { download, toast } from './download'
 
-export type { ExportKind } from './model'
-
-export async function runExport(kind: ExportKind, b: ProjectBundle, calc: CalcResult, st: ProjState): Promise<void> {
-  const m = anbudModel(b, calc, st)
+export async function runExport(b: ProjectBundle, calc: CalcResult): Promise<void> {
+  const m = anbudModel(b, calc)
   try {
-    switch (kind) {
-      case 'xlsx-form': {
-        const { buildFormXlsx } = await import('./xlsx-form')
-        download(await buildFormXlsx(m, b), m.files.xlsxForm)
-        break
-      }
-      case 'xlsx-calc': {
-        const { buildCalcXlsx } = await import('./xlsx-calc')
-        download(await buildCalcXlsx(m), m.files.xlsxCalc)
-        break
-      }
-    }
+    const { buildCalcXlsx } = await import('./xlsx-calc')
+    download(await buildCalcXlsx(m), m.files.xlsxCalc)
   } catch (e) {
-    console.warn('export failed', kind, e)
+    console.warn('export failed', e)
     toast('Filen kunde inte skapas. Försök igen.')
   }
 }

@@ -17,7 +17,7 @@ test('Översikt counts every requirement once, in the prototype\'s rows', () => 
     k('info', 'villkor'), k('ej', 'arbete'), k('kalkyl', 'villkor'), // no post has to take them
     k('fraga', 'arbete', []), k('fraga', 'material'), k('kalkyl', 'arbete'), // work or material without a post
   ]
-  const rows = kravRows(krav, true)
+  const rows = kravRows(krav)
   expect(rows.map(([r, n]) => [KRAV_L[r], n])).toEqual([
     ['kopplade till post, fråga eller risk', 2],
     ['utförandekrav utan egen kostnad', 3],

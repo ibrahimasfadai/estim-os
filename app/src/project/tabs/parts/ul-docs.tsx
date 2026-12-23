@@ -6,10 +6,10 @@ import { anbudLists } from '../../../lib/truth'
 
 const ORDER = ['EL', 'Beskrivning', 'AF', 'Produktblad', 'Övriga', 'Bygg', 'K', 'A', 'Original']
 
-/** A list, by its file format or the reading's view of it, never by its text. */
-export const isList = (d: Pick<Doc, 'view' | 'kind'>) => d.view === 'table' || d.kind === 'xlsx'
-/** A drawing, by the reading's view of it or the title block it read (doc.sheet), never by its text. */
-export const isDrawing = (d: Pick<Doc, 'view' | 'sheet'>) => d.view === 'deepzoom' || !!d.sheet
+/** A list, by its file format, never by its text. */
+export const isList = (d: Pick<Doc, 'kind'>) => d.kind === 'xlsx'
+/** A drawing, by the title block the reading read (doc.sheet), never by its text. */
+export const isDrawing = (d: Pick<Doc, 'sheet'>) => !!d.sheet
 
 export function orderGroups(docs: Doc[]): [string, Doc[]][] {
   const m = new Map<string, Doc[]>()
@@ -31,9 +31,8 @@ function listed(b: ProjectBundle): Set<string> {
  * counts there, so it gives null. */
 export type PageKind = 'link' | 'krav' | 'info' | 'scan'
 export function pageKind(b: ProjectBundle, m: Manifest, d: Doc, p: number): PageKind | null {
-  const pg = d.pages[p - 1]
-  if (pg.duplicateOf) return null
-  if (m.docs[d.id]?.ocr?.includes(p) || pg.status === 'image') return 'scan'
+  if (d.pages[p - 1].duplicateOf) return null
+  if (m.docs[d.id]?.ocr?.includes(p)) return 'scan'
   const s = pageState(b, d, p)
   if (s === 'link' || itemsOn(b, d.id, p).some((x) => listed(b).has(x.key))) return 'link'
   return s === 'krav' ? 'krav' : 'info'

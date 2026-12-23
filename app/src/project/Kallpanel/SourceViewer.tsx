@@ -1,4 +1,4 @@
-/** Picks the viewer for the shown ref: PageView (page), DeepZoomView (deepzoom) or TableView (table). */
+/** The page of the shown ref, with the arrows between the selection's sources or the document's pages. */
 import { useMemo } from 'react'
 import { ChevronLeft, ChevronRight, Maximize2 } from 'lucide-react'
 import type { Doc, Ref } from '../../types/bundle'
@@ -8,26 +8,23 @@ import { useLabels, useLines, useOverlaps } from '../../viewers/data'
 import { drawingCount, markRect } from '../../lib/marks'
 import { hitOn, itemsOn, keptPages, onDrawing, stepPage } from '../../viewers/pageIndex'
 import { PageView, rectBoxes, stacked, type ViewBox } from '../../viewers/PageView'
-import { DeepZoomView } from '../../viewers/DeepZoomView'
-import { TableView } from '../../viewers/TableView'
 import { StatusGlyph } from '../../ui/StatusGlyph'
 import { useOpenInUnderlag } from '../underlag'
 
 export type ViewMode = 'narrow' | 'wide'
 
 /** Where a page sits in its document. */
-export const pageLabel = (doc: Pick<Doc, 'view' | 'sheet'>, p: number, pages: number) =>
-  doc.view === 'table' ? 'Excel-lista' : pages > 1 ? `Sida ${p} av ${pages}` : doc.view === 'deepzoom' || doc.sheet ? 'Ritning, 1 blad' : 'Sida 1 av 1'
+export const pageLabel = (doc: Pick<Doc, 'sheet'>, p: number, pages: number) =>
+  pages > 1 ? `Sida ${p} av ${pages}` : doc.sheet ? 'Ritning, 1 blad' : 'Sida 1 av 1'
 
 /** `refs` are the selection's sources. The arrows step through them one page at a time. */
 export function SourceViewer({ shown, refs, mode, pulse }: { shown: Ref; refs: Ref[]; mode: ViewMode; pulse: boolean }) {
-  const { id, m, sel, openRef, review, doc: docOf } = useProject()
+  const { m, sel, openRef, review, doc: docOf } = useProject()
   const toUnderlag = useOpenInUnderlag()
   const doc = docOf(shown.d)
   const md = m.docs[shown.d]
   const pages = md?.pages ?? doc?.pages.length ?? 1
   const p = Math.min(Math.max(1, shown.p), Math.max(1, pages))
-  const fk = `${sel ?? ''}#${refKey(shown)}`
   if (!doc) return null
 
   // the arrows step between the selection's pages when it has several and the shown one is among them,
@@ -56,14 +53,6 @@ export function SourceViewer({ shown, refs, mode, pulse }: { shown: Ref; refs: R
     </>
   )
   const full = <button className="ib" style={{ width: 30, height: 30, marginLeft: 4 }} onClick={() => toUnderlag({ ...shown, p }, sel)} aria-label="Öppna hela sidan i Underlag"><Maximize2 size={13} strokeWidth={1.6} /></button>
-  const head = <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}><span style={{ display: 'flex', gap: 4, flex: 'none' }}>{nav}</span>{header}</span>
-
-  if (doc.view === 'deepzoom') {
-    return <DeepZoomView key={doc.id} id={id} doc={doc} header={head} tail={full} codes={shown.sym?.codes} preset={shown.sym?.preset} focusKey={fk} />
-  }
-  if (doc.view === 'table') {
-    return <TableView id={id} doc={doc} header={<>{head}{full}</>} p={p} rows={shown.rows} focusKey={fk} />
-  }
   const z = mode === 'narrow' ? (drawing ? 2.4 : 1.35) : (drawing ? 1.8 : 1.05)
   return <PagePane doc={doc} p={p} refs={refs} shown={shown} pulse={pulse} header={header} nav={nav} tail={full} zoom={z} />
 }

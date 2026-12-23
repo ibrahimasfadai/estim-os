@@ -56,7 +56,7 @@ continues it later. So does Google's refusal of the AI gateway's account or its 
 on: a 401 or 403 that carries Google's error object, JSON with `error`; the AI gateway's own 401 is plain text. The
 words of Google's answer decide nothing. Its plain 429 with `Retry-After` says that requests under way hold the room:
 the request waits that long and asks again, four hours at most in all, without counting a try. A request waits 31
-minutes for its answer, longer than Cloud Run lets the AI gateway take (`ai_gateway/golive.sh`: `--timeout=1800`), so
+minutes for its answer, longer than Cloud Run lets the AI gateway take (`deploy/managed/infra/services.tf`), so
 the reader never asks again while an answer is on its way. A request is tried 8 times. One that meets HTTP 429, a 5xx or
 a network error waits before the next try, the delay Google's answer names or a doubling wait from 15 s to 300 s, about
 18 minutes in all; a 401 after which the token changed tries again at once. When the tries are used up, the run stops on

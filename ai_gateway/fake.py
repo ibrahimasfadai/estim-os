@@ -1,7 +1,7 @@
 """The cloud around the AI gateway, faked for the tests and a local run: the Firestore calls the AI gateway makes, as
 the Firestore emulator answers them; the metadata server's token; the Cloud Storage bucket of the files; Vertex AI's
-countTokens and generateContent, which read a file named by a gs:// URI from that bucket, the Decisions and
-embedContent endpoints for text, and GitHub's workflow dispatch.
+countTokens and generateContent, which read a file named by a gs:// URI from that bucket, and the Decisions and
+embedContent endpoints for text.
 Like Google, it refuses a request that lacks what Google needs (Cloud.refusal). Cloud.handle answers every other
 request. For the private services, Bucket holds a firm's originals as the API writes them and Private is the cloud the
 services meet; ./dev and tests/test_managed_service.py start the product on the two, with the invented tender in
@@ -9,8 +9,7 @@ tests/tender and the model's answers to it (invented). The tests route urlopen t
 
     python ai_gateway/fake.py 8799
 
-serves it, for an AI gateway started with FIRESTORE_HOST, STORAGE_HOST, VERTEX_HOST, TOKEN_URL and GITHUB_API pointing
-there."""
+serves it, for an AI gateway started with FIRESTORE_HOST, STORAGE_HOST, VERTEX_HOST and TOKEN_URL pointing there."""
 import base64
 import email.message
 import hashlib
@@ -251,7 +250,6 @@ class Cloud(Site):
         self.docs: dict[str, dict] = {}      # Firestore: document name -> fields as Firestore values
         self.times: dict[str, str] = {}      # Firestore: document name -> the time a commit last changed it
         self.commits = 0
-        self.told: list[dict] = []           # the inputs of each workflow GitHub was asked to dispatch
         self.objects: dict[str, bytes] = {}  # Cloud Storage: <bucket>/<object> -> its bytes
         self.asked: list[dict] = []          # each paid model request as Vertex AI got it
         self.issued: dict[str, float] = {}   # the metadata server: each access token it gave -> when it expires
@@ -268,8 +266,6 @@ class Cloud(Site):
             if method != "GET":
                 return 405, b"Method not allowed"
             return None if h.get("metadata-flavor") == "Google" else (403, b"Missing Metadata-Flavor:Google header.")
-        if path.endswith("/dispatches"):
-            return None
         auth = h.get("authorization", "")
         with self.lock:
             if auth.startswith("Bearer ") and self.issued.get(auth.removeprefix("Bearer "), 0.0) > time.time():
@@ -310,9 +306,6 @@ class Cloud(Site):
             if lacking := self.read_files(req):
                 return 400, {"error": {"code": 400, "status": "INVALID_ARGUMENT", "message": f"No {lacking}."}}
             return (200, {"totalTokens": self.tokens(req)}) if path.endswith(":countTokens") else self.model(req)
-        if path.endswith("/dispatches"):
-            self.told.append(json.loads(body or b"{}")["inputs"])
-            return 204, b""
         name = path.split("/v1/", 1)[1]
         with self.lock:
             if path.endswith(":commit"):

@@ -17,8 +17,8 @@ each request as a Cloud Storage reference. The bucket deletes each file 7 days a
 
 A request of any other shape than the one pipeline/read.py sends is refused with 400 before anything is held, counted
 or asked. Callers hold AI_GATEWAY_TOKEN, checked before a body is read. The page at / shows the counts to the owner, who
-signs in with PAGE_KEY. /version answers anyone the commit the image was built of, so a deploy sees its code answer.
-/name answers a caller with its token the service's name, so a caller sees which AI gateway takes its token."""
+signs in with PAGE_KEY. /name answers a caller with its token the service's name, so a caller sees which AI gateway
+takes its token."""
 import hashlib
 import hmac
 import html
@@ -64,10 +64,9 @@ ASKED = 4 * 2 ** 20                     # bytes a model request may carry: over 
                                         # requests the reader had sent by 15 Dec 2026 (377 kB)
 PIECE = 16 * 2 ** 20                    # bytes a file request may carry: the reader's pieces (pipeline/read.py)
 FORM = 2 ** 12                          # bytes the sign-in form may carry
-TOLD_AT = 0.8                           # the share of the day's limit at which the owner's phone is told
 WAIT = 30                               # seconds a request that fits waits while requests under way hold the rest
 LAPSE = 1800                            # seconds from a request's start after which its hold lapses: Cloud Run has
-                                        # ended the request by then (golive.sh: --timeout=1800)
+                                        # ended the request by then (deploy/managed/infra/services.tf)
 RACES = 100                             # tries to hold: a try fails only when another request's hold or count is
                                         # written between this one's read and its write, two at most per request
                                         # side by side; of sixteen at once on the Firestore emulator, 28 at most failed
@@ -83,7 +82,7 @@ STOP = ("Stop the work that needs the model now. Do not try again, do not wait f
 BUSY = ("Requests under way hold what is left of the limit. This request fits once they are answered: try it again "
         "after the seconds in Retry-After.")
 NEEDS = ("AI_GATEWAY_TOKEN", "PAGE_KEY", "DAY_LIMIT_USD", "MONTH_LIMIT_USD", "DAY_STEP_USD", "GOOGLE_CLOUD_PROJECT",
-         "GITHUB_REPO", "GITHUB_TOKEN", "FILES_BUCKET")
+         "FILES_BUCKET")
 
 Reply = tuple[int, dict[str, str], bytes]
 Snapshot = tuple[dict, dict]            # period fields and Firestore precondition
@@ -312,13 +311,6 @@ class Store:
     def put(self, doc: str, fields: dict) -> None:
         """Sets these fields and keeps the document's others."""
         self.ok("POST", ":commit", {"writes": [self.write(doc, fields) | {"updateMask": {"fieldPaths": list(fields)}}]})
-
-    def claim(self, doc: str, at: str) -> bool:
-        """Creates doc. False when it exists: of all who claim one doc, one gets True."""
-        return self.commit([self.write(doc, {"at": at}) | {"currentDocument": {"exists": False}}]) is not None
-
-    def drop(self, doc: str) -> None:
-        self.ok("POST", ":commit", {"writes": [{"delete": f"{self.root}/{doc}"}]})
 
     def query(self, collection: str, op: str, at: str) -> list[tuple[str, dict]]:
         """The documents of collection whose field at compares to `at` by op, GREATER_THAN_OR_EQUAL or
@@ -665,11 +657,7 @@ class Gateway:
         self.global_vertex = f"{fallback}/v1/projects/{project}/locations/global"
         self.metadata = env.get("TOKEN_URL") or ("http://metadata.google.internal/computeMetadata/v1/instance/"
                                                  "service-accounts/default/token")
-        self.github = (f"{env.get('GITHUB_API') or 'https://api.github.com'}/repos/{env['GITHUB_REPO']}/actions/"
-                       "workflows/ai-gateway-notify.yml/dispatches")
-        self.github_token = env["GITHUB_TOKEN"]
-        self.name = env.get("K_SERVICE") or "ai-gateway"    # Cloud Run's name of the service: a notice and /name say it
-        self.commit = env.get("AI_GATEWAY_COMMIT", "")    # the image's own, not a setting: ai_gateway/Dockerfile
+        self.name = env.get("K_SERVICE") or "ai-gateway"    # Cloud Run's name of the service, which /name says
         self.prices = json.loads((HERE / "model_prices.json").read_text())["prices"]
         self.settled: dict[str, dict[str, float]] = {}    # before(), by day, once it can no longer change
         self.bearer, self.until, self.lock = "", 0.0, threading.Lock()
@@ -785,7 +773,6 @@ class Gateway:
                 count = json.dumps({"contents": req["contents"]}).encode()
                 status, kind, got = self.request("POST", f"{base}:countTokens", count, self.vertex_headers(), 120)
                 if status != 200:
-                    self.refused_by_google(self.periods(now)[0], line["at"], status)
                     return status, {"Content-Type": kind}, got
                 try:
                     counted = json.loads(got, object_pairs_hook=unique)
@@ -840,8 +827,6 @@ class Gateway:
             room = {k: round(limit[k] * UNITS) - round(c["spent_usd"] * UNITS) - round(before[k] * UNITS)
                     for k, c in counts.items()}
             if over := next((k for k in counts if units > room[k]), None):
-                key = f"{day}-100{'-raised' if raised else ''}" if over == "day" else f"{month}-100"
-                self.tell(key.replace("/", "-"), f"{over}-100", line["at"])
                 return self.refuse(over, line)
             busy = any(units + round(c["held_usd"] * UNITS) > room[k] for k, c in counts.items())
             balances = {day: balance(d, worst, 0.0), month: balance(m, worst, 0.0)}
@@ -872,7 +857,7 @@ class Gateway:
                 break
             # The commit crossed Stockholm midnight. No paid request left the gateway. Give back all three
             # holds together, then obtain a fresh price and reservation before sending.
-            if self.finish(name, hold, 0.0, snapshots) is None:
+            if not self.finish(name, hold, 0.0, snapshots):
                 raise StoreError("Cannot release a reservation at midnight")
         else:
             return text(429, BUSY, **{"Retry-After": str(WAIT)})
@@ -884,7 +869,7 @@ class Gateway:
                 raise
         reply, tokens, usd = self.invoke(url, payload, headers, req, p, worst, "experiment" in line)
         status = reply[0]
-        settled = self.settle(name, hold, line | tokens | {"status": status, "usd": usd}, snapshots, before["day"])
+        settled = self.settle(name, hold, line | tokens | {"status": status, "usd": usd}, snapshots)
         if scope is not None:
             # Unknown usage keeps a worst-case budget hold, never report it as an actual charge.
             actual = None if tokens.get("unknown") or (not settled and not usd and status != 200) else usd
@@ -892,7 +877,6 @@ class Gateway:
             output = tokens["answer"] + tokens["thinking"] if "answer" in tokens else None
             scope.receive(name, status, actual, reply[2] if status == 200 and actual is not None else None,
                           input_count, output)
-        self.refused_by_google(day, line["at"], status)
         return reply
 
     def invoke(self, url: str, payload: bytes, headers: dict, req: dict, p: dict, worst: float,
@@ -950,12 +934,6 @@ class Gateway:
             reply = invalid_success(usage)
         return reply, tokens, usd
 
-    def refused_by_google(self, day: str, at: str, status: int) -> None:
-        """Vertex AI's 401 or 403 is Google refusing the AI gateway's account or its permission, which every request
-        meets until the owner acts: the phone is told once a day. The answer still goes back to the caller unchanged."""
-        if status in (401, 403):
-            self.tell(f"{day}-provider".replace("/", "-"), "provider", at)
-
     def files(self, method: str, sha: str, body: bytes) -> Reply:
         """GET says whether the AI gateway has the file sha. PUT hands its bytes over. POST {"pieces": [sha256, ...]}
         joins files it has, in that order, into it. A file is kept only under the sha256 of its bytes."""
@@ -985,7 +963,7 @@ class Gateway:
         return text(201, f"The AI gateway has the file {sha}.")
 
     def finish(self, name: str, hold: dict, usd: float, snapshots: dict[str, Snapshot] | None,
-               line: dict | None = None) -> float | None:
+               line: dict | None = None) -> bool:
         """Replace one reservation or cancel it before dispatch. A conflict retries only the bookkeeping.
         The commit that reserved the periods supplies their first versions. On a conflict or expiry read both
         again and check that neither spent balance decreased and both still cover the hold."""
@@ -1007,29 +985,25 @@ class Gateway:
                 units = round(worst * UNITS)
                 debit = round(usd * UNITS)
                 if held < units or debit > units:
-                    return None
+                    return False
                 writes.append(self.store.bump(self.store.counter, {"held": -units, "spent": debit}, version))
                 mirror = pilot_guard(paid + debit, held - units, self.store.account)
                 writes.append(self.store.replace(CONTROL, mirror, gate))
             if self.store.commit(writes):
-                return balances[day]["spent_usd"]
+                return True
             if not self.store.read(f"holds/{name}"):
-                return None
+                return False
             snapshots = None
-        return None
+        return False
 
-    def settle(self, name: str, hold: dict, line: dict, snapshots: dict[str, Snapshot] | None = None,
-               prior: float | None = None) -> bool:
-        """Lapse and ordinary receipts use the same warning threshold. A failed settlement keeps its hold."""
+    def settle(self, name: str, hold: dict, line: dict, snapshots: dict[str, Snapshot] | None = None) -> bool:
+        """A failed settlement keeps its hold."""
         try:
             if "kr" in hold and "usd" not in hold:
                 # A pre-dollar hold never reserved USD. Its lapse cannot write either USD balance.
                 return self.store.commit([self.store.remove(f"holds/{name}"),
                                           self.store.write(f"lines/{name}", line)]) is not None
-            spent = self.finish(name, hold, line["usd"], snapshots, line)
-            if spent is not None:
-                if line["usd"] > 0:
-                    self.warn(hold["day"], hold["month"], spent, line["at"], prior)
+            if self.finish(name, hold, line["usd"], snapshots, line):
                 return True
             why = "its hold had lapsed, or Firestore refused the commit"
         except Exception as e:
@@ -1037,18 +1011,6 @@ class Gateway:
             why = type(e).__name__
         print(f"a request's real cost was not counted, its worst case is: {why}", file=sys.stderr, flush=True)
         return False
-
-    def warn(self, day: str, month: str, spent: float, at: str, prior: float | None) -> None:
-        try:
-            if prior is None:   # a lapsed hold has no admission snapshot in this process
-                prior = self.before(datetime.fromisoformat(at), self.store.read(month))["day"]
-            if spent + prior >= TOLD_AT * self.day:
-                raised = bool(self.store.read(day).get("raised"))
-                if spent + prior >= TOLD_AT * self.limits(raised)["day"]:
-                    self.tell(f"{day}-80{'-raised' if raised else ''}".replace("/", "-"), "day-80", at)
-        except Exception as e:
-            # A notification failure must never turn a completed operation into a paid retry.
-            print(f"the daily warning could not be checked: {type(e).__name__}", file=sys.stderr, flush=True)
 
     def lapse(self, now: datetime) -> None:
         """Counts each hold as old as LAPSE as spent at its worst case, with a line that says it lapsed: no request
@@ -1101,25 +1063,6 @@ class Gateway:
             headers["X-Estim-Admission"] = why
         return text(429, f"{WHY[why]} {STOP}", **headers)
 
-    def tell(self, key: str, level: str, at: str) -> None:
-        """Claim a notice before dispatch. Release the claim on a send error so a later request can retry.
-        Either acknowledgement may be lost. A notice that fails never fails the request."""
-        try:
-            if not self.store.claim(f"notices/{key}", at):
-                return
-            told = {"ref": "main", "inputs": {"level": level, "gateway": self.name}}
-            try:
-                status, _, _ = self.request("POST", self.github, json.dumps(told).encode(),
-                                    {"Authorization": f"Bearer {self.github_token}",
-                                     "Accept": "application/vnd.github+json"}, 15)
-                if status != 204:
-                    raise StoreError(f"GitHub answered {status}")
-            except Exception:
-                self.store.drop(f"notices/{key}")
-                raise
-        except Exception as e:
-            print(f"the phone was not told {level}: {type(e).__name__}", file=sys.stderr, flush=True)
-
     def page(self) -> str:
         now = self.clock()
         day, month = self.periods(now)
@@ -1138,7 +1081,7 @@ class Gateway:
 
         def meter(name: str, spent: float, lim: float) -> str:
             return (f"<h2>{name}</h2><p class=big>{dollars(spent)} <span>of {dollars(lim)}</span></p>"
-                    f"<meter min=0 max={lim} high={TOLD_AT * lim} value={spent}></meter>")
+                    f"<meter min=0 max={lim} high={0.8 * lim} value={spent}></meter>")
 
         held = d.get("held_usd", 0.0)
 
@@ -1186,8 +1129,6 @@ class Gateway:
                 return self.ask(route, model, raw, h)
             if method in ("GET", "PUT", "POST") and path.startswith("/files/"):
                 return self.files(method, path.removeprefix("/files/"), raw)
-        if method == "GET" and path == "/version":
-            return text(200, self.commit)
         if method == "POST" and path == "/login":
             given = urllib.parse.parse_qs((body(FORM) or b"").decode()).get("key", [""])[0]
             if not hmac.compare_digest(given.encode(), self.key.encode()):

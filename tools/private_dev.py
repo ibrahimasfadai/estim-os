@@ -474,10 +474,10 @@ def product(processes: Processes, url: str, google: Identity) -> str:
 
     limit = "12"    # dollars, of which an answer of the stand-in costs next to nothing
     service("parts", PARTS_TOKEN="storage", LOCAL_STORAGE=cloud)
-    service("gateway", AI_GATEWAY_TOKEN="models", ESTIM_PROVIDER="standin", PAGE_KEY="unused", GITHUB_TOKEN="unused",
-            GITHUB_REPO="fixture/fixture", K_SERVICE="ai-gateway-dev", FIRESTORE_DATABASE="ai-gateway-dev",
-            FILES_BUCKET=f"{PROJECT}-staging", VERTEX_LOCATION="eu", MANAGED_LIMIT_USD=limit, DAY_LIMIT_USD=limit,
-            MONTH_LIMIT_USD=limit, DAY_STEP_USD="0")
+    service("gateway", AI_GATEWAY_TOKEN="models", ESTIM_PROVIDER="standin", PAGE_KEY="unused",
+            K_SERVICE="ai-gateway-dev", FIRESTORE_DATABASE="ai-gateway-dev", FILES_BUCKET=f"{PROJECT}-staging",
+            VERTEX_LOCATION="eu", MANAGED_LIMIT_USD=limit, DAY_LIMIT_USD=limit, MONTH_LIMIT_USD=limit,
+            DAY_STEP_USD="0")
     service("consumer", PARTS_TOKEN="storage", PARTS_URL=processes.address("parts"), AI_GATEWAY_TOKEN="models",
             AI_GATEWAY_URL=processes.address("gateway"), MANAGED_LIMIT_USD=limit)
     return processes.address("api")

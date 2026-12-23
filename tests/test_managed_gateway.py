@@ -1,6 +1,7 @@
 """Hosted readings keep the day, month and managed limits."""
 import json
 import urllib.request
+from urllib.parse import urlsplit
 
 import pytest
 from test_ai_gateway_reading import ASK, GENERATE, gateway
@@ -10,8 +11,13 @@ from ai_gateway import fake, serve
 
 @pytest.mark.parametrize("closed", ["day", "month", "cumulative"])
 def test_scoped_requests_keep_every_guard_without_experiment_headers(monkeypatch, closed):
-    cloud = fake.Cloud()
-    monkeypatch.setattr(urllib.request, "urlopen", cloud.urlopen)
+    cloud, sent = fake.Cloud(), set()
+
+    def urlopen(req, timeout=None):
+        sent.add(urlsplit(req.full_url).hostname)
+        return cloud.urlopen(req, timeout)
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
     g = gateway(K_SERVICE="ai-gateway-dev", FIRESTORE_DATABASE="ai-gateway-dev", FILES_BUCKET="p-staging",
                 MANAGED_LIMIT_USD="12")
     if closed == "day":
@@ -32,4 +38,4 @@ def test_scoped_requests_keep_every_guard_without_experiment_headers(monkeypatch
 
     body = json.dumps(ASK[GENERATE]).encode()
     assert g.ask("generate", GENERATE.split("/")[-1], body, {}, scope=Denied())[0] == 429
-    assert not cloud.asked
+    assert sent == {"metadata.google.internal", "firestore.googleapis.com"}    # no model and no notice

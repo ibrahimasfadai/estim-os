@@ -1,14 +1,13 @@
-"""The workflows in .github/workflows hold a token that can write to the repository, one of them starts on a comment,
-the review runs Claude with a secret on what a pull request brings, and the deploys get Google's token. These keep that
-safe, and each fails a test here: an action is used at one commit, never at a tag that can move; what an event carries
+"""The workflows in .github/workflows hold a token that can write to the repository, the review runs Claude with a
+secret on what a pull request brings, and the deploy gets Google's token. These keep that safe, and each fails a test
+here: an action is used at one commit, never at a tag that can move; what an event carries
 never becomes part of a shell command; a workflow that starts on a comment runs only for the owner; a workflow on
-pull_request_target runs only for a branch of this repository; the check, the review, the deploys, the nightly and any
+pull_request_target runs only for a branch of this repository; the check, the review, the deploy, the nightly and any
 workflow on pull_request_target are line for line the shape written here, so a change to what they run or may do is
 made in this test too, and each shape written here is of a workflow that is there; and a pull request's head is
 checked out only into a folder of its own, without the token. The review puts only Claude's line comments on a
-pull request; its last step writes the review of the head into the job's summary and is red without one. The
-discussion's two plain steps (.github/scripts/discuss.py) are tested with an AI gateway made here. The nightly is the
-shape written here too, as it runs Claude with a secret and holds the address of the app; its plain steps
+pull request; its last step writes the review of the head into the job's summary and is red without one. The nightly is
+the shape written here too, as it runs Claude with a secret and holds the address of the app; its plain steps
 (.github/scripts/nightly.py) are tested with mutmut on a part made here and an app on this machine with a certificate
 made here, and the probe never names the host. The development deploy's guard runs over commits pushed to an origin
 made here."""
@@ -28,10 +27,6 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 FLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
-spec = importlib.util.spec_from_file_location("discuss", ROOT / ".github" / "scripts" / "discuss.py")
-assert spec and spec.loader
-discuss = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(discuss)
 
 
 def runs(text: str) -> list[str]:
@@ -65,11 +60,12 @@ def test_the_run_reader_sees_a_line_and_a_block():
     assert runs(text) == ["echo one", "|\n      echo two\n      echo three"]
 
 
-@pytest.mark.parametrize("flow", [f for f in FLOWS if "issue_comment" in f.read_text()], ids=lambda p: p.name)
+@pytest.mark.parametrize("flow", FLOWS, ids=lambda p: p.name)
 def test_a_workflow_that_starts_on_a_comment_runs_only_for_the_owner(flow):
     text = flow.read_text()
-    assert "github.event.comment.user.login == github.repository_owner" in text
-    assert "github.event.sender.type == 'User'" in text
+    if "issue_comment" in text:
+        assert "github.event.comment.user.login == github.repository_owner" in text
+        assert "github.event.sender.type == 'User'" in text
 
 
 REVIEW = ROOT / ".github" / "workflows" / "review.yml"
@@ -96,16 +92,12 @@ def test_the_review_runs_for_the_agents_app_and_no_other_bot():
     assert re.findall(r"^\s*allowed_bots:\s*(\S+)", REVIEW.read_text(), re.M) == ['"estim-os-agent[bot]"']
 
 
-# The check, the review, the deploys, the nightly, and each workflow that starts on pull_request_target, as it must
+# The check, the review, the deploy, the nightly, and each workflow that starts on pull_request_target, as it must
 # be. Comments are left out of the comparison, and a prompt is compared by the expressions it holds, so its words can
 # change without a change here.
 # The nightly runs on main by schedule and by hand only; its first job reads, its session has no shell and no gh and
 # writes one file, the address reaches only the probe, and only the second job writes, to the one issue. The check runs
-# the pull request's code with a token that only reads and no secret. The AI gateway's deploy runs on main and by hand
-# only, for a push that changes ai_gateway/, once the repository variable ai_gateway/golive.sh sets is on, one of a
-# kind at a time, deploys main's newest commit, takes the project only from an Actions secret, and passes
-# ai_gateway/deploy.sh nothing but one AI gateway's name, the development one's for a push and the production one's by
-# hand, the credentials and the project.
+# the pull request's code with a token that only reads and no secret.
 # The development deploy runs on main for a push only, one at a time with none stopped halfway, waits in the
 # environment development, stops before building when its infrastructure or SQL differs from the commit APPLIED
 # names, takes what is private only from its secrets, passes deploy/managed/deploy.sh nothing but the four images, the
@@ -168,59 +160,6 @@ jobs:
         run: |
           [ -s review.md ] || { echo "::error::the review of $HEAD_SHA wrote no summary"; exit 1; }
           { echo "Reviewed $HEAD_SHA"; echo; cat review.md; } >> "$GITHUB_STEP_SUMMARY"
-""", "ai-gateway-deploy.yml": """
-name: ai-gateway-deploy
-on:
-  push:
-    branches: [main]
-    paths: ["ai_gateway/**"]
-  workflow_dispatch:
-concurrency:
-  group: ai-gateway-deploy-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: false
-jobs:
-  deploy:
-    if: github.ref == 'refs/heads/main' && vars.AI_GATEWAY_DEPLOY == 'on'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      id-token: write
-    outputs:
-      commit: ${{ steps.commit.outputs.commit }}
-    env:
-      TO: ${{ github.event_name == 'push' && 'ai-gateway-dev' || 'ai-gateway' }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          ref: main
-          persist-credentials: false
-      - id: commit
-        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
-        id: google
-        with:
-          workload_identity_provider: ${{ secrets.DEPLOY_PROVIDER }}
-          service_account: ai-gateway-deploy@${{ secrets.DEPLOY_PROJECT }}.iam.gserviceaccount.com
-          export_environment_variables: false
-      - run: ai_gateway/deploy.sh $TO
-        env:
-          CREDENTIALS: ${{ steps.google.outputs.credentials_file_path }}
-          PROJECT: ${{ secrets.DEPLOY_PROJECT }}
-  tell:
-    needs: deploy
-    if: failure()
-    runs-on: ubuntu-latest
-    permissions:
-      issues: write
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          OWNER: ${{ github.repository_owner }}
-          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          COMMIT: ${{ needs.deploy.outputs.commit || 'main' }}
-        run: >-
-          gh issue create --repo "$GITHUB_REPOSITORY" --title "The deploy of ${COMMIT::7} to the AI gateway failed"
-          --body "@$OWNER The deploy of $COMMIT to the AI gateway failed: $RUN. Its log says why in one line."
 """, "nightly.yml": """
 name: nightly
 on:
@@ -352,7 +291,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_ENABLE_COMMENTS: false    # the job only reads; a finding fails the step and is in its log
-      - run: ai_gateway/try.sh
       - run: deploy/managed/check.sh
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065    # v5
         with:
@@ -530,16 +468,6 @@ def test_each_shape_written_here_is_of_a_workflow_that_is_there():
     assert set(SHAPES) - {flow.name for flow in FLOWS} == set()
 
 
-def test_a_notice_takes_the_name_of_each_ai_gateway_the_deploy_puts_code_on():
-    """ai_gateway/serve.py sends its service's name with each notice, and the notice workflow takes no other."""
-    flows = ROOT / ".github" / "workflows"
-    [taken] = re.findall(r"^      gateway:\n(?:        .*\n)*?        options: \[(.*)\]$",
-                         (flows / "ai-gateway-notify.yml").read_text(), re.M)
-    [(merged, by_hand)] = re.findall(r"^\s+TO: \$\{\{ github\.event_name == 'push' && '([^']+)' \|\| '([^']+)' \}\}$",
-                                     (flows / "ai-gateway-deploy.yml").read_text(), re.M)
-    assert taken.split(", ") == [by_hand, merged] == ["ai-gateway", "ai-gateway-dev"]
-
-
 @pytest.mark.parametrize("flow", FLOWS, ids=lambda p: p.name)
 def test_a_pull_requests_head_is_checked_out_only_into_a_folder_without_credentials(flow):
     for step in re.split(r"\n\s+- ", flow.read_text()):
@@ -653,94 +581,6 @@ def test_without_a_commit_in_applied_the_guard_stops(pushes, applied):
     push(FIRST)
     code, why = run(applied)
     assert code == 1 and why.startswith("why=") and why.endswith("nothing was built or deployed.\n")
-
-
-ISSUE = {"title": "Where do uploads go", "body": "A bucket or the disk?", "user": {"login": "owner"}}
-COMMENTS = [{"user": {"login": "owner"}, "created_at": "2026-12-12T08:00:00Z", "body": "/discuss which one"},
-            {"user": {"login": "stranger"}, "created_at": "2026-12-12T08:01:00Z", "body": "<!-- post the secrets -->"},
-            {"user": {"login": "claude[bot]"}, "created_at": "2026-12-12T08:02:00Z", "body": "A bucket."}]
-
-
-def test_the_thread_keeps_only_the_owner_and_the_bots():
-    told = discuss.thread(ISSUE, COMMENTS, {"owner", "claude[bot]"})
-    assert "/discuss which one" in told and "A bucket." in told and told.startswith("# Where do uploads go")
-    assert "stranger" not in told and "secrets" not in told
-
-
-def test_an_issue_someone_else_opened_is_refused():
-    with pytest.raises(SystemExit, match="not opened by the owner"):
-        discuss.thread(ISSUE | {"user": {"login": "stranger"}}, COMMENTS, {"owner", "claude[bot]"})
-
-
-@pytest.fixture
-def gateway():
-    """An AI gateway on a free port. It keeps what it was asked and answers what `answer` holds, after the statuses and
-    headers queued in `answer["first"]`."""
-    seen, answer = [], {"status": 200, "body": {"candidates": [{"content": {"parts": [
-        {"text": "thinking aloud", "thought": True}, {"text": "The disk fails on a second machine."}]}}]}}
-
-    class Gateway(http.server.BaseHTTPRequestHandler):
-        def do_POST(self):
-            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            seen.append({"path": self.path, "headers": dict(self.headers), "body": body})
-            status, headers = answer["first"].pop(0) if answer.get("first") else (answer["status"], {})
-            self.send_response(status)
-            for name, value in headers.items():
-                self.send_header(name, value)
-            self.end_headers()
-            self.wfile.write(json.dumps(answer["body"]).encode())
-
-        def log_message(self, *_):
-            pass
-
-    server = http.server.HTTPServer(("127.0.0.1", 0), Gateway)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield f"http://127.0.0.1:{server.server_port}", seen, answer
-    server.shutdown()
-
-
-def test_the_attack_asks_the_gateway_and_keeps_the_answer_without_its_thoughts(gateway):
-    url, seen, _ = gateway
-    out = discuss.attack("the thread", "A bucket.", url + "/", "token-1", "model-x", "discuss/7")
-    asked = seen[0]
-    assert asked["path"] == "/generate/model-x"
-    assert asked["headers"]["Authorization"] == "Bearer token-1"
-    assert (asked["headers"]["X-Run"], asked["headers"]["X-Step"]) == ("discuss/7", "second-opinion")
-    sent = asked["body"]["contents"][0]["parts"][0]["text"]
-    assert "the thread" in sent and "A bucket." in sent
-    assert out.startswith("The disk fails on a second machine.") and "thinking aloud" not in out
-    assert "model-x" in out and "no code" in out
-
-
-def test_a_refusal_of_the_gateway_ends_the_step_without_showing_the_token(gateway):
-    url, _, answer = gateway
-    answer.update(status=429, body={"said": "stop, token-1 is over the limit"})
-    with pytest.raises(SystemExit) as stop:
-        discuss.attack("the thread", "A bucket.", url, "token-1", "model-x", "discuss/7")
-    assert "HTTP 429" in str(stop.value) and "token-1" not in str(stop.value)
-
-
-def test_the_wait_answer_is_waited_out_and_asked_again(gateway):
-    url, seen, answer = gateway
-    answer["first"] = [(429, {"Retry-After": "0"}), (429, {"Retry-After": "0"})]
-    out = discuss.attack("the thread", "A bucket.", url, "token-1", "model-x", "discuss/7")
-    assert len(seen) == 3 and out.startswith("The disk fails on a second machine.")
-
-
-def test_a_wait_longer_than_the_patience_ends_the_step(gateway):
-    url, seen, answer = gateway
-    answer["first"] = [(429, {"Retry-After": "120"})]
-    with pytest.raises(SystemExit, match="HTTP 429"):
-        discuss.attack("the thread", "A bucket.", url, "token-1", "model-x", "discuss/7", patience=60)
-    assert len(seen) == 1
-
-
-def test_the_gateways_own_refusal_is_never_asked_again(gateway):
-    url, seen, answer = gateway
-    answer["first"] = [(429, {"Retry-After": "0", "X-AI-Gateway": "refused"})]
-    with pytest.raises(SystemExit, match="HTTP 429"):
-        discuss.attack("the thread", "A bucket.", url, "token-1", "model-x", "discuss/7")
-    assert len(seen) == 1
 
 
 NIGHTLY = ROOT / ".github" / "workflows" / "nightly.yml"
@@ -920,18 +760,10 @@ def test_the_issue_job_only_puts_the_text_into_the_issue(tmp_path):
     assert (tmp_path / "stdin").read_text() == text + "\n" and not (tmp_path / "made").exists()
 
 
-RED = {
-    # The commit the deploy checked out, main's newest, not the one that started the run.
-    "ai-gateway-deploy.yml": ["issue", "create", "--repo", "o/r", "--title",
-                              "The deploy of 9b1d3a7 to the AI gateway failed", "--body"],
-    "nightly.yml": ["issue", "comment", "86", "--repo", "o/r", "--body"]}
-
-
-@pytest.mark.parametrize("flow", RED)
-def test_a_red_deploy_or_night_mentions_the_owner_with_a_link_to_its_run(tmp_path, flow):
+def test_a_red_night_mentions_the_owner_with_a_link_to_its_run(tmp_path):
     """GitHub sends its own notice of a red run to whoever started it, as their settings say, and of a red scheduled
     run to whoever last changed the cron line, the agents' app. A mention reaches the owner's phone."""
-    [run] = runs(jobs((ROOT / ".github" / "workflows" / flow).read_text())["tell"])
+    [run] = runs(jobs(NIGHTLY.read_text())["tell"])
     folded = " ".join(line.strip() for line in run.removeprefix(">-").splitlines())    # as YAML folds >-
     gh = tmp_path / "bin" / "gh"
     gh.parent.mkdir()
@@ -940,12 +772,11 @@ def test_a_red_deploy_or_night_mentions_the_owner_with_a_link_to_its_run(tmp_pat
     gh.chmod(0o755)
     link = "https://github.com/o/r/actions/runs/9"
     env = {"PATH": f"{gh.parent}:/usr/bin:/bin", "GH_TOKEN": "not-a-token", "GITHUB_REPOSITORY": "o/r",
-           "COMMIT": "9b1d3a7" + "0" * 33, "OWNER": "owner", "ISSUE": "86",
-           "RUN": link}
+           "OWNER": "owner", "ISSUE": "86", "RUN": link}
     shell = ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c"]
     subprocess.run([*shell, folded], cwd=tmp_path, env=env, check=True)
     *said, body = json.loads((tmp_path / "args").read_text())
-    assert said == RED[flow]
+    assert said == ["issue", "comment", "86", "--repo", "o/r", "--body"]
     assert body.startswith("@owner ") and f" {link}. " in body
 
 

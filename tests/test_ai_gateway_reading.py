@@ -261,7 +261,7 @@ def test_a_hold_that_reaches_ten_exactly_fits_and_a_restart_cannot_spend_it_agai
     for path in ASK:
         status, headers, _ = ask(again, path)
         assert status == 429 and headers.get("X-AI-Gateway") == "refused" and "Retry-After" not in headers
-    assert len(cloud.asked) == 1 and not cloud.told
+    assert len(cloud.asked) == 1
     assert counts(again)["spent_usd"] == 10
     assert [x.get("refused") for x in lines(g)].count("experiment") == 3
 
@@ -331,7 +331,6 @@ def test_refusals_pass_through_and_only_an_unavailable_eu_embedding_can_use_glob
             assert status == code and "X-AI-Gateway" not in headers and json.loads(raw)["error"]["code"] == code
     assert counts(g)["spent_usd"] == counts(g)["held_usd"] == 0
     assert all("/locations/eu/" in url for url in sent)
-    assert cloud.told == [{"level": "provider", "gateway": "ai-gateway"}]
     assert ask(g, EMBED)[0] == 200
     assert sent[-1] == ("https://aiplatform.googleapis.com/v1/projects/p/locations/global/publishers/google/"
                         "models/gemini-embedding-2:embedContent")
@@ -528,7 +527,7 @@ def test_development_never_starts_a_fresh_allowance_or_ignores_damage(cloud, dam
         invalid = {"below prior spend": DEV_SPENT - 1, "above limit": 30 * serve.UNITS + 1}
         existing_pilot(g, invalid.get(damage, DEV_SPENT))
     if damage == "no mirror":
-        g.store.drop(serve.CONTROL)
+        g.store.commit([g.store.remove(serve.CONTROL)])
     if damage == "mismatch":
         g.store.put(serve.CONTROL, {"pilot_held": 1})
     with pytest.raises(serve.StoreError):
@@ -694,28 +693,6 @@ def test_legacy_generation_still_returns_a_success_with_no_bill_and_keeps_the_ho
     assert status == 200 and json.loads(body) == answer
     [line] = lines(g)
     assert line["unknown"] and line["usd"] > 0 and counts(g)["spent_usd"] == 0
-
-
-@pytest.mark.parametrize("lapse", [True, False])
-def test_the_daily_warning_counts_uncertain_charges_and_lapses_once(cloud, lapse):
-    g = gateway()
-    g.store.put(g.periods(NOW)[0], {"spent_usd": 35.0})
-
-    def fail(body):
-        if lapse:
-            raise Stopped
-        return 504, {"error": {"status": "DEADLINE_EXCEEDED"}}
-
-    cloud.model = fail
-    req = ASK[GENERATE] | {"generationConfig": CONFIG | {"maxOutputTokens": 65536}}
-    if lapse:
-        with pytest.raises(Stopped):
-            ask(g, GENERATE, req)
-        g = gateway(NOW + timedelta(minutes=31))
-    else:
-        assert ask(g, GENERATE, req)[0] == 504
-    assert counts(g)["spent_usd"] > 1 and counts(g)["held_usd"] == 0
-    assert cloud.told == [{"level": "day-80", "gateway": "ai-gateway"}]
 
 
 @pytest.mark.parametrize("key", ["K1:K2", "Å", "k" * 65, "k\n", "", "k k"])
@@ -932,28 +909,6 @@ def test_generation_prompt_block_stops_after_one_request(cloud, with_usage):
                                                                            else WORST[GENERATE])
 
 
-@pytest.mark.parametrize("failure", ["html", "offline"])
-def test_failed_warning_keeps_the_paid_answer_and_the_next_request_can_warn(cloud, monkeypatch, failure):
-    g = gateway()
-    day = g.periods(NOW)[0]
-    g.store.put(day, {"spent_usd": 36.0})
-    handle = cloud.handle
-
-    def fail(method, url, body):
-        if failure == "html" and cloud.asked and url.endswith("/" + day):
-            return 503, b"<html>Unreachable</html>"
-        if failure == "offline" and url.endswith("/dispatches"):
-            raise ConnectionError
-        return handle(method, url, body)
-
-    with monkeypatch.context() as m:
-        m.setattr(cloud, "handle", fail)
-        assert ask(g, GENERATE)[0] == 200
-    assert len(lines(g)) == 1 and counts(g)["held_usd"] == 0 and not cloud.told
-    assert ask(gateway(), GENERATE)[0] == 200
-    assert cloud.told == [{"level": "day-80", "gateway": "ai-gateway"}]
-
-
 def long_request(**extra):
     return ASK[GENERATE] | {"generationConfig": CONFIG | {"maxOutputTokens": 131072}} | extra
 
@@ -1047,7 +1002,7 @@ def test_damage_between_hold_and_receipt_cannot_recreate_or_debit_periods(cloud,
     def corrupt(body):
         saved.update(g.store.read(broken))
         if damage == "deleted":
-            g.store.drop(broken)
+            g.store.commit([g.store.remove(broken)])
         elif damage.startswith("missing"):
             field = damage.removeprefix("missing_") + "_usd"
             g.store.commit([g.store.write(broken, {k: v for k, v in saved.items() if k != field})])

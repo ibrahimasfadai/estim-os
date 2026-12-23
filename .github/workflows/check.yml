@@ -79,4 +79,4 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6    # v2
       - run: ./setup
       - name: faults planted in the Python lines the pull request changed, and the ones no test caught
-        run: .venv/bin/python .github/scripts/faults.py HEAD^1
+        run: PATH="$(pg_config --bindir):$PATH" .venv/bin/python .github/scripts/faults.py HEAD^1

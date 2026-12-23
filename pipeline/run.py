@@ -517,8 +517,10 @@ def result(run: Path, data: dict, draft: dict, created: str) -> tuple[dict, dict
             reviewed = calculations.review(posts, tallies, rows, visible, index, dup, routes)
             if reviewed:
                 audit["closing"]["calculations"] = reviewed
-            # Unannotated groups get a breakdown but retain the ordinary source checks.
-            return {nr: reviewed[nr] for t in tallies if "part" in t for nr in t["posts"]}
+            # Unannotated groups get a breakdown but retain the ordinary source checks. So does one stated number.
+            annotated = {nr for t in tallies if "part" in t for nr in t["posts"]}
+            return {p["nr"]: reviewed[p["nr"]] for p in posts if p["nr"] in annotated
+                    and not calculations.one_number(p, reviewed[p["nr"]]["parts"], routes)}
 
         def review(bundle):
             review_assumptions(bundle, audit["closing"]["assumptions"])

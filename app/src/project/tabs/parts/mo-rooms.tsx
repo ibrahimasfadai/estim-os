@@ -65,7 +65,7 @@ export function MoRooms({ t }: { t: Table }) {
                       <span className="num" style={{ textAlign: 'right' }}>{unknownQty(c) || c.q == null ? '–' : `${fmtQ(c.q)} ${p.unit}`}</span>
                       <span className="num" style={{ textAlign: 'right' }}>{fmtT(c.t)} h</span>
                       <span className="num" style={{ textAlign: 'right' }}>{r.n ? `${fmtT(c.h / r.n)} h` : '–'}</span>
-                      <span><LevelChip lvl={c.lvl} q={c.q} /></span>
+                      <span><LevelChip bare lvl={c.lvl} q={c.q} /></span>
                     </button>
                   )
                 })}

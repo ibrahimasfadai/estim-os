@@ -71,7 +71,7 @@ export function PostRow({ p, selected }: { p: Post; selected: boolean }) {
           {p.pctOf ? `${fmtRate(c.t)} %` : <>{qtyTxt} <span style={{ color: 'var(--ink-2)', fontSize: 13 }}>{p.unit}</span></>}
         </span>
         <span className="num" style={{ textAlign: 'right', fontSize: 13.5, lineHeight: '19px', fontWeight: 500, color: c.inTotal ? 'var(--ink)' : 'var(--ink-2)' }}>{hoursTxt}</span>
-        <span style={{ display: 'flex', minHeight: 19, alignItems: 'center', paddingLeft: 6 }}>{!uncountedPost(p) && <LevelChip lvl={c.lvl} q={c.q} colleague={byColleague(review, p.nr, me)} />}</span>
+        <span style={{ display: 'flex', minHeight: 19, alignItems: 'center', paddingLeft: 6 }}>{!uncountedPost(p) && <LevelChip bare lvl={c.lvl} q={c.q} colleague={byColleague(review, p.nr, me)} />}</span>
       </div>
     </div>
   )

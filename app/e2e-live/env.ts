@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url'
 
-/** Where the run builds the app with VITE_ESTIM_API=/, which api/serve.py gives to anyone. */
+/** Where the run builds the app, which api/serve.py gives to anyone. */
 export const DIST = fileURLToPath(new URL('./out/dist/', import.meta.url))
 /** ESTIM_E2E_PORT moves the run off 8797, 8796 and 8795 while another checkout's run holds them. */
 export const API_PORT = Number(process.env.ESTIM_E2E_PORT || 8797)

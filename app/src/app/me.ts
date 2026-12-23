@@ -1,8 +1,7 @@
 // The person logged in to the backend, and log-out.
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
-import { API, api, bindSession, endSession, leave, privateSession } from '../projects'
-import { screenShown } from '../lib/truth'
+import { api, bindSession, endSession, leave, privateSession } from '../projects'
 import { flush, useSync } from '../state/sync'
 
 /** `upload`: the person may create tenders in the firm. */
@@ -15,7 +14,7 @@ export const accountId = (me = useMe.getState().me) => me?.id ?? me?.email
 const uploadable = (me: Me | null) => me?.firms?.filter((f) => f.upload) ?? []
 export const useUploadFirms = () => useMe(useShallow((s) => uploadable(s.me)))
 /** Whether this person may start a new project: always on a local server, with a firm to upload to in private mode. */
-export const useCanUpload = () => useMe((s) => screenShown('upload') && (!privateSession() || uploadable(s.me).length > 0))
+export const useCanUpload = () => useMe((s) => !privateSession() || uploadable(s.me).length > 0)
 
 let channel: BroadcastChannel | undefined
 export function sessionChanged() {
@@ -26,7 +25,7 @@ function watchSession() {
   useSync.persist?.clearStorage()
   channel = new BroadcastChannel('estim:session')
   channel.onmessage = endSession
-  const check = () => { if (useMe.getState().me) void api(`${API}/api/me`).catch(() => {}) }
+  const check = () => { if (useMe.getState().me) void api('/api/me').catch(() => {}) }
   addEventListener('focus', check)
   setInterval(check, 15_000)
   addEventListener('beforeunload', (event) => {
@@ -36,7 +35,7 @@ function watchSession() {
 
 /** Ask the server who is logged in; the status it answered, 0 when it could not be reached. */
 export async function loadMe(onExpiry: () => void): Promise<number> {
-  const r = await api(`${API}/api/me`).catch(() => null)
+  const r = await api('/api/me').catch(() => null)
   if (r?.ok) {
     const me = await r.json() as Me
     useMe.setState({ me })
@@ -58,7 +57,7 @@ export async function unsaved(): Promise<number> {
 /** End the session on the server and go to the log-in screen, which clears what this browser holds of projects. False,
  * and the person stays, when the server did not end the session. */
 export async function logOut(): Promise<boolean> {
-  const status = await api(`${API}/api/logout`, { method: 'POST' }).then((r) => r.status, () => 0)
+  const status = await api('/api/logout', { method: 'POST' }).then((r) => r.status, () => 0)
   if (status !== 204 && status !== 401) return false
   if (privateSession()) {
     sessionChanged()

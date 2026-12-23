@@ -1,4 +1,4 @@
-// Nytt projekt with the backend. "Läs underlaget" hashes and sends the dropped tender and starts its reading. A tender
+// Nytt projekt. "Läs underlaget" hashes and sends the dropped tender and starts its reading. A tender
 // dropped on Start arrives chosen. An upload whose files are not all sent is a row of the list and continues here at
 // /nytt/<tender>.
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'

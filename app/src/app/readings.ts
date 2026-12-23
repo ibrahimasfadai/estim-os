@@ -2,7 +2,7 @@
 // Nothing here is kept in the browser but whether a finished reading was opened: a reading is found again from the API
 // after the tab is closed.
 import { create } from 'zustand'
-import { API, isDelivered, isUnfinished, isUnsent, jobStatus, listProjects, privateSession, runStatus, uploadTender, type Delivered, type Unfinished, type Unsent } from '../projects'
+import { isDelivered, isUnfinished, isUnsent, jobStatus, listProjects, privateSession, runStatus, uploadTender, type Delivered, type Unfinished, type Unsent } from '../projects'
 import { useMe } from './me'
 import { useStore } from '../state/store'
 import { phaseOf, runState, uploadPhase, type Phase, type RunState, type RunStatus } from './reading'
@@ -37,7 +37,7 @@ interface Readings {
   /** The private readings that are done, by project. Each opens as a finished run, on the reading it names. */
   delivered: Record<string, Delivered>
 }
-export const useReadings = create<Readings>(() => ({ loaded: !API, reconnecting: false, list: [], unsent: [], sending: {}, names: {}, removable: {}, editable: {}, bids: {}, setsBid: {}, bolag: {}, delivered: {} }))
+export const useReadings = create<Readings>(() => ({ loaded: false, reconnecting: false, list: [], unsent: [], sending: {}, names: {}, removable: {}, editable: {}, bids: {}, setsBid: {}, bolag: {}, delivered: {} }))
 
 /** The private API lists a role for every assigned tender. */
 export const useCanEdit = (id: string | null) => useReadings((s) => !privateSession() || (!!id && s.editable[id] === true))

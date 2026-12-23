@@ -15,6 +15,7 @@ from typing import LiteralString, cast
 
 import psycopg
 import pytest
+from psycopg import sql
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -289,6 +290,16 @@ def test_an_editor_sets_the_bid_status_a_viewer_reads_it_and_another_firm_does_n
     with pytest.raises(psycopg.errors.InsufficientPrivilege), data.request(viewer.cookie) as scoped:
         scoped.db.execute("INSERT INTO bid_status (firm, tender, status, author) VALUES (%s,%s,'won',actor())",
                           (a, one))
+
+
+@pytest.mark.parametrize("table", ["tenders", "firms", "reading_results"])    # of the last it reads some columns only
+def test_the_api_does_not_start_while_a_table_it_reads_has_no_row_security(cluster, owner, tmp_path, table):
+    url, name = cluster + " user=estim_app", sql.Identifier(table)
+    owner.execute(sql.SQL("ALTER TABLE {} DISABLE ROW LEVEL SECURITY").format(name))
+    with pytest.raises(ValueError, match="row security"):
+        Database(url, tmp_path)
+    owner.execute(sql.SQL("ALTER TABLE {} ENABLE ROW LEVEL SECURITY").format(name))
+    Database(url, tmp_path).pool.close()
 
 
 @contextmanager

@@ -4,7 +4,7 @@
 import { useState } from 'react'
 import type { Krav, ProjectBundle, Ref } from '../../types/bundle'
 import type { CalcResult } from '../../types/calc'
-import { LIVE, anbudLists, type AnbudItem } from '../../lib/truth'
+import { anbudLists, type AnbudItem } from '../../lib/truth'
 import { chipNames, distinct, refKey, refLabel } from '../../lib/refs'
 import { useProject } from '../context'
 import { FilterChip, MAIN, PostChip, RefLink, SEL_BG, rowKeys } from './parts/an-ui'
@@ -20,7 +20,7 @@ export interface Item extends AnbudItem {
 }
 export type FrList = 'fragor' | 'risker'
 
-export function frLists(b: Pick<ProjectBundle, 'flags' | 'krav'>, calc: Pick<CalcResult, 'posts'>, live = LIVE): Record<FrList, Item[]> {
+export function frLists(b: Pick<ProjectBundle, 'flags' | 'krav'>, calc: Pick<CalcResult, 'posts'>): Record<FrList, Item[]> {
   const touched = new Map<string, string[]>([...b.flags.map((f) => [`f:${f.id}`, f.posts] as const), ...b.krav.map((k) => [`k:${k.id}`, k.posts ?? []] as const)])
   const item = (it: AnbudItem): Item => {
     const posts = (touched.get(it.sel) ?? []).filter((nr) => calc.posts[nr])
@@ -29,7 +29,7 @@ export function frLists(b: Pick<ProjectBundle, 'flags' | 'krav'>, calc: Pick<Cal
       : nrs.length ? { kind: 'unpriced', nrs } : { kind: 'hours', h: posts.reduce((a, nr) => a + calc.posts[nr].h, 0) }
     return { ...it, posts, effect }
   }
-  const lists = anbudLists(b, live)
+  const lists = anbudLists(b)
   return { fragor: lists.fragor.map(item), risker: lists.forbehall.map(item) }
 }
 

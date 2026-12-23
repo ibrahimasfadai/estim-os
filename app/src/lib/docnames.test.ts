@@ -77,13 +77,13 @@ test('every shown text field gets the name, and refs, ids and numbers do not cha
   expect([b.tables[0].title, b.tables[0].note, b.tables[0].cols[0].label, b.tables[0].rows[0].cells]).toEqual([`Armaturer ur ${n.D16}`, `${n.D16} s. 1`, `Typ i ${n.D16}`, { typ: `Se ${n.D16}`, n: 7 }])
   expect([b.products[0].name, b.products[0].data, b.overview.scopeIn, b.overview.scopeOut, b.docs[0].pages[0].summary]).toEqual([`Armatur ur ${n.D16}`, `${n.D16} rad 1`, [`Uttag enligt ${n.D1}`], [`Allt i ${n.D4}`], `Hänvisar till ${n.D4}`])
   expect([b.docs.map((d) => [d.id, d.name]), b.posts[0].refs, b.krav[0].refs, b.tables[0].rows[0].refs, b.products[0].refs]).toEqual([before.docs.map((d) => [d.id, d.name]), p.refs, before.krav[0].refs, before.tables[0].rows[0].refs, before.products[0].refs])
-  expect(computeCalc(b, emptyProj(), {}).total).toBe(computeCalc(before, emptyProj(), {}).total)
+  expect(computeCalc(b, emptyProj()).total).toBe(computeCalc(before, emptyProj()).total)
 })
 
 test('the copy of a list and the exported calculation file name the document', () => {
   const b = nameDocs(bundle({ flags: [flag('Giltighetstid saknas i D4', 'Enligt D4 s. 12 gäller inget datum')], posts: [post({ name: 'Uttag enligt D1', basis: 'Antal från D1 s. 3' })] }), '')
-  const copied = listText('Frågor', anbudLists(b, true).fragor, (d) => b.docs.find((x) => x.id === d)?.name ?? d)
+  const copied = listText('Frågor', anbudLists(b).fragor, (d) => b.docs.find((x) => x.id === d)?.name ?? d)
   expect(copied).toBe('Frågor\n\n1. Giltighetstid saknas i Administrativa föreskrifter\nEnligt Administrativa föreskrifter s. 12 gäller inget datum\nKälla: Administrativa föreskrifter s. 12')
-  const row = anbudModel(b, computeCalc(b, emptyProj(), {}), emptyProj()).calcRows[0]
+  const row = anbudModel(b, computeCalc(b, emptyProj())).calcRows[0]
   expect([row.name, row.norm]).toEqual(['Uttag enligt Rambeskrivning el', 'Antal från Rambeskrivning el s. 3'])
 })

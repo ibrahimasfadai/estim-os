@@ -3,23 +3,19 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 import Shell from './Shell'
 import Home from '../screens/Home'
 import ProjectList from '../screens/ProjectList'
-import Group from '../screens/Group'
 import Upload from '../screens/Upload'
 import ProjectShell from '../project/ProjectShell'
 import LogIn from '../screens/LogIn'
-import { API } from '../projects'
-import { screenShown } from '../lib/truth'
 
 export default function App() {
   return (
     <BrowserRouter>
       <Routes>
-        {API && <Route path="/logga-in" element={<LogIn />} />}
+        <Route path="/logga-in" element={<LogIn />} />
         <Route element={<Shell />}>
           <Route path="/" element={<Home />} />
-          {screenShown('group') && <Route path="/koncern" element={<Group />} />}
           <Route path="/projekt" element={<ProjectList />} />
-          {screenShown('upload') && <Route path="/nytt/:tender?" element={<Upload />} />}
+          <Route path="/nytt/:tender?" element={<Upload />} />
           <Route path="/p/:id" element={<Navigate to="oversikt" replace />} />
           <Route path="/p/:id/:tab" element={<ProjectShell />} />
           <Route path="*" element={<Navigate to="/" replace />} />

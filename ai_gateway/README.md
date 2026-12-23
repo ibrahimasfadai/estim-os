@@ -16,7 +16,7 @@ own token and limits (Two AI gateways).
 | --- | --- |
 | `serve.py` | the model routes, files, owner page and counts |
 | `model_prices.json` | USD per million tokens of input, cached input and output, per model and start date |
-| `fake.py` | Firestore, Cloud Storage, the metadata server, Vertex AI and GitHub, faked for the tests and a local run |
+| `fake.py` | Firestore, Cloud Storage, the metadata server, Vertex AI and GitHub, faked for the tests and `./dev`, with the answers to the invented tender in `tests/tender` |
 | `golive.sh` | go-live, and the one run that lets GitHub deploy the AI gateway |
 | `golive-dev.sh` | makes the development AI gateway beside the production one, see Two AI gateways |
 | `deploy.sh` | puts a commit's code on the live AI gateways, the one way code gets there |

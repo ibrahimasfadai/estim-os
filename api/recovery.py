@@ -8,7 +8,7 @@ from typing import LiteralString
 
 from psycopg import Connection, sql
 
-from api import backup, migration, review
+from api import backup, review
 from api.backup import ACCESS, GLOBAL, PROJECT, freeze, require, sequence
 from api.uploads import CHUNK
 
@@ -91,27 +91,14 @@ def bindings(db: Connection, sealed: dict | None = None) -> dict:
 
 
 def retained(db: Connection) -> dict:
-    return dict(db.execute("""SELECT id::text,firm::text FROM tenders t
-        WHERE NOT EXISTS (SELECT FROM recovery_exclusions e WHERE e.tender=t.id) ORDER BY id""").fetchall())
+    rows = db.execute("""SELECT id::text,firm::text,managed FROM tenders t
+        WHERE NOT EXISTS (SELECT FROM recovery_exclusions e WHERE e.tender=t.id) ORDER BY id""").fetchall()
+    require(all(managed for *_, managed in rows), "check the tender that is not managed, its files cannot be backed up")
+    return {tender: firm for tender, firm, _ in rows}
 
 
 def content(db: Connection, source: Path, dest: Path, tender: str) -> int:
     """Copy only retained manifests. A part is identified by its bucket, tender, version, position AND generation."""
-    row = db.execute("SELECT managed,imported FROM tenders WHERE id=%s", (tender,)).fetchone()
-    assert row
-    if not row[0]:
-        legacy = db.execute("SELECT inventory FROM legacy_imports WHERE tender=%s", (tender,)).fetchone()
-        require(row[1] and legacy, "inventory legacy runs before backup")
-        assert legacy
-        for kind in ("projects", "runs"):
-            folder = Path(kind) / tender
-            require(not (source / kind).is_symlink(), "check legacy path")
-            tree = backup.files(source / folder)
-            require(tree == legacy[0]["files"][kind], "recover changed legacy content")
-            for path, sha in tree.items():
-                backup.transfer(source / folder / path, dest / folder / path, sha)
-        return sum(len(r["versions"]) for r in legacy[0]["runs"].values())
-
     versions = db.execute("""
         SELECT u.suffix,v.id,v.size,v.sha256,v.digests,v.generations,u.state,j.verified->>v.id::text
         FROM uploads u JOIN file_versions v USING(firm,tender) LEFT JOIN jobs j USING(firm,tender)
@@ -133,21 +120,8 @@ def content(db: Connection, source: Path, dest: Path, tender: str) -> int:
     return len(versions)
 
 
-def verify(db: Connection, tender: str, root: Path):
+def verify(db: Connection, tender: str):
     """Check cross-table invariants which a valid dump of a damaged source would otherwise preserve."""
-    legacy = db.execute("""SELECT l.slug,t.run_id,l.firm,l.inventory FROM legacy_imports l
-        JOIN tenders t ON t.id=l.tender WHERE l.tender=%s AND t.imported""", (tender,)).fetchone()
-    if legacy:
-        edits = [dict(kind=k, key=f, value=v, run_id=r, post=p) for k, f, v, r, p in db.execute(
-            "SELECT kind,key,value,run_id,post FROM changes WHERE tender=%s ORDER BY seq", (tender,))]
-        slug, pin, firm, audit = legacy
-        history = migration.results(root, tender, slug, edits, pin)
-        # New edits can legitimately change the total since import.
-        require(history.keys() == audit["runs"].keys() and all(
-            record == {**audit["runs"][run], "edited": record["edited"]} for run, record in history.items()),
-            "reconcile imported history")
-        migration.screen(db, root, firm, tender, audit)
-        return history
     require(not db.execute("""SELECT 1 FROM uploads u LEFT JOIN jobs j USING(firm,tender)
         WHERE u.tender=%s AND u.state IN ('sealed','pending_verification') AND j.id IS NULL""", (tender,)).fetchone(),
             "recover submitted job")
@@ -209,7 +183,7 @@ def capture(db: Connection, data: Path, archive: Path) -> dict:
         versions, reviews = 0, {}
         for tender in projects:
             versions += content(db, data, stage, tender)
-            reviews[tender] = verify(db, tender, stage)
+            reviews[tender] = verify(db, tender)
             rows[tender] = dump(db, stage / tender, tender)
         states = dict(db.execute("""SELECT j.tender::text,jsonb_build_object('state',j.state,'reason',j.reason,
             'dispatching',j.dispatching,'upload',u.state) FROM jobs j JOIN uploads u USING (firm,tender)
@@ -248,8 +222,6 @@ def restore(current: Connection, db: Connection, archive: Path, digest: str, out
         denied = {str(t) for _, t, _, _ in excluded}
         require(projects == {t: f for t, f in info["projects"].items() if t not in denied},
                 "reconcile new projects or missing deletion records")
-        (stage / "runs").mkdir()
-        (stage / "projects").mkdir()
         load(db, archive / "global", GLOBAL)
         require(info["rows"]["global"] == dump(current, None) == dump(db, None), "reconcile identities or firms")
         for row in excluded:
@@ -274,7 +246,7 @@ def restore(current: Connection, db: Connection, archive: Path, digest: str, out
                     db.execute(sql.SQL("INSERT INTO {} VALUES ({})").format(
                         sql.Identifier(table), sql.SQL(",").join(sql.Placeholder() for _ in grant)), grant)
         for tender in projects:
-            require(verify(db, tender, stage) == info["reviews"][tender], "reconcile revisions and approvals")
+            require(verify(db, tender) == info["reviews"][tender], "reconcile revisions and approvals")
         require(not db.execute("""SELECT 1 FROM jobs WHERE NOT recovered OR state NOT IN ('completed','stopped') OR
             dispatching OR worker IS NOT NULL OR lease_until IS NOT NULL OR reason='reconciliation'""").fetchone(),
             "hold restored jobs")

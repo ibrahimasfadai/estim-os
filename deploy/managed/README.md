@@ -34,15 +34,14 @@ Within 24 hours, a creator can also submit a fully stored upload from another de
 An incomplete upload needs the source files for its missing parts.
 Test this with [two firms and an empty API disk](../../tests/test_managed_service.py).
 For backup, [reconstruct the originals](../recovery.md#fetch-new-managed-originals) on an
-isolated recovery host. [Historical tenders](../historical-archive.md) use a separate
-operator-only path in each firm's bucket. The model staging bucket expires and cannot serve as a backup.
+isolated recovery host. The model staging bucket expires and cannot serve as a backup.
 
 Paths are relative to `$ESTIM_DATA`. A run is `runs/<project>/<run>`. Cloud Run's writable filesystem is
 [temporary](https://docs.cloud.google.com/run/docs/container-contract). The managed check has no SQLite fallback.
 
 | Original disk writes | Managed storage and recovery |
 | --- | --- |
-| [Store](../../api/store.py) and [identity](../../api/identity.py) write `state/estim.db`, its journal and WAL. | Cloud SQL for PostgreSQL holds sessions, pins, edits, authors and removals. Identity Platform holds accounts. Discard old sessions and legacy credentials during migration. |
+| [Store](../../api/store.py) and [identity](../../api/identity.py) write `state/estim.db`, its journal and WAL. | Cloud SQL for PostgreSQL holds sessions, pins, edits, authors and removals. Identity Platform holds accounts. |
 | [Upload](../../api/reading.py) writes `projects/.upload-*`, `projects/<project>/tender/**` and `upload.json`. | Private firm bucket for immutable originals. PostgreSQL for upload intent, manifest, owner, digest, size and accepted generation. Expire unfinished transfers. |
 | [Removal](../../api/reading.py) renames projects and runs to `.removing-*` and writes a marker and `.part`. | PostgreSQL records revocation and pending deletion first. Retry object deletion by generation and retain the deletion record through restores. |
 | [Runner](../../pipeline/run.py) writes `run.json`, `events.jsonl`, `lock` and `log.txt`. The API locks the runs directory. | PostgreSQL stores attempts, leases, cancellation and ordered progress. Keep process IDs and locks on one worker. Protect raw logs as tender content. Send only redacted events to Cloud Logging. |

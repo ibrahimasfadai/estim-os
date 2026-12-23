@@ -5,11 +5,10 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { EstimIcon } from '../ui/Brand'
 import { StatusGlyph } from '../ui/StatusGlyph'
-import { API } from '../projects'
 import { backTo, sessionChanged, type Me } from '../app/me'
 
 const send = (path: string, body: object) =>
-  fetch(`${API}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null)
+  fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null)
 
 /** Where Start's greeting sits. */
 function Column({ children }: { children: ReactNode }) {

@@ -1,9 +1,8 @@
 /**
  * Hours engine. Owner: U2. Port of calcFor in Main.dc.html (1770–1824), hours only:
- *  - quantity precedence: override > formula > qFrom (symbol boxes) > estimate > q
+ *  - quantity precedence: override > formula > estimate > q
  *  - level transitions: the level says where the quantity comes from, or for a % post the rate. When the estimator
- *    sets it, SM becomes SC and everything else I; a time per unit alone leaves the level. An accepted Förslag (SP)
- *    becomes I
+ *    sets it, SM becomes SC and everything else I; a time per unit alone leaves the level
  *  - SM without a quantity set by the estimator, EXT and outside/option posts never count in the total
  *  - % posts (pctOf) are computed after all other posts, in bundle order, so a % post can build on
  *    earlier % posts (arbetsledning on top of the tillägg)
@@ -97,22 +96,17 @@ export function offsiteSections(b: ProjectBundle): string[] {
 }
 
 // ---------------------------------------------------------------- calc
-/** symCounts: code -> count per doc, from the sym files (qFrom). */
-export function computeCalc(b: ProjectBundle, st: ProjState, symCounts: Record<string, Record<string, number>> = {}): CalcResult {
+export function computeCalc(b: ProjectBundle, st: ProjState): CalcResult {
   const posts: Record<string, PostCalc> = {}
   const secH = new Map<string, number>()
   const settings = settingValues(b, st)
   const overrides = st.overrides ?? {}
-  const accepted = st.accepted ?? {}
 
-  // names a formula may use: settings, the project KPI, symbol codes (summed over sheets), q_<nr>
-  const symTotal: Record<string, number> = {}
-  for (const c of Object.values(symCounts)) for (const [k, v] of Object.entries(c)) symTotal[k] = (symTotal[k] ?? 0) + v
+  // names a formula may use: settings, the project KPI, q_<nr>
   const lookup = (id: string): number | undefined => {
     if (id in settings) return settings[id]
     if (id === 'kpi') return b.meta.kpi.count
     if (/^q_/.test(id)) { const nr = id.slice(2).replace(/_/g, '.'); return posts[nr]?.q ?? undefined }
-    if (id in symTotal) return symTotal[id]
     return undefined
   }
 
@@ -132,13 +126,7 @@ export function computeCalc(b: ProjectBundle, st: ProjState, symCounts: Record<s
       q = base; qSrc = 'pct'
     } else {
       if (p.formula) formulaQ = evalExpr(p.formula.expr, lookup)
-      let fromSym: number | null = null
-      if (p.qFrom) {
-        const c = symCounts[p.qFrom.doc]
-        if (c) fromSym = p.qFrom.codes.reduce((a, k) => a + (c[k] ?? 0), 0)
-      }
       if (formulaQ != null) { q = formulaQ; qSrc = 'formula' }
-      else if (fromSym != null) { q = fromSym; qSrc = 'qFrom' }
       else if (p.estimate) { q = p.estimate.q; qSrc = 'estimate' }
       else if (p.q != null) { q = p.q; qSrc = 'q' }
     }
@@ -148,10 +136,6 @@ export function computeCalc(b: ProjectBundle, st: ProjState, symCounts: Record<s
 
     let lvl: RuntimeLvl = p.lvl
     if (qOv || (p.pctOf && tOv)) lvl = p.lvl === 'SM' ? 'SC' : 'I'
-    else if (p.lvl === 'SP') {
-      const codesOk = p.qFrom ? p.qFrom.codes.every((c) => accepted[`${p.qFrom!.doc}:${c}`]) : false
-      if (accepted[p.nr] || codesOk) lvl = 'I'
-    }
 
     const hRaw = q == null ? 0 : q * t
     const inTotal = !p.outside && p.lvl !== 'EXT' && lvl !== 'SM' && q != null

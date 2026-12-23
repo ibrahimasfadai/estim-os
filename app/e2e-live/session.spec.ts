@@ -10,8 +10,8 @@
 // server gives anyone holds no project. The browser keeps pages for Back, as a person's browser does: the full
 // Chromium, with Playwright's switch that turns it off left out (its default headless shell never keeps one).
 import { test, expect, type Page } from '@playwright/test'
-import { readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { readFileSync, readdirSync } from 'node:fs'
+import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { addAccount, google, routes } from './account'
 import { API, DIST } from './env'
@@ -66,12 +66,13 @@ const stored = (page: Page, key: string) => page.evaluate((k) => JSON.parse(loca
 const signoffs = async (page: Page, slug = 'brf-lonnen') => (await (await page.request.get(`/api/changes?slug=${slug}`)).text())
   .split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c.kind === 'signoff').map((c) => [c.key, c.who])
 
-test('the built app the server gives anyone holds the app and none of the projects compiled into the demo', () => {
-  // each folder of public/b holds the pages of a project compiled into the demo app
-  const demo = readdirSync(fileURLToPath(new URL('../public/b', import.meta.url)))
-  expect(demo.length).toBeGreaterThan(0)
-  expect(readdirSync(DIST)).not.toContain('b')
-  expect(readdirSync(join(DIST, 'assets')).filter((f) => demo.some((id) => f.startsWith(`${id}-`)))).toEqual([])
+test('the built app the server gives anyone holds the app and no project', () => {
+  const files = readdirSync(DIST, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => relative(DIST, join(f.parentPath, f.name)))
+  // the page, its scripts, styles and fonts, and the brand's pictures: no result, page picture or page text
+  expect(files).toContain('index.html')
+  expect(files.filter((f) => !/^(index\.html|assets\/[^/]+\.(js|css|woff2)|brand\/.+)$/.test(f))).toEqual([])
+  // a result imported by the sources would be data in a script, with the time it was read
+  expect(files.filter((f) => f.endsWith('.js') && /addedAt["']?:\s*["'`]\d{4}-/.test(readFileSync(join(DIST, f), 'utf8')))).toEqual([])
 })
 
 test('every route answers 401 without a session but log-in, the email that sets a password and the app\'s files', async ({ request }) => {

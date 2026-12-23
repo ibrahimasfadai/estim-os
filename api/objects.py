@@ -1,16 +1,31 @@
 """Private Cloud Storage media requests. No bearer upload links, shared names or writable originals."""
 import hashlib
 import json
+import os
 import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from http.client import HTTPException
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from uuid import UUID
 
 from api.identity import Google, Said, Unreachable
 from api.reading import Refused
+
+
+def origin(value: str | None) -> str:
+    """Google's storage, or the stand-in on this machine that LOCAL_STORAGE names. Every other address is refused: the
+    originals and the machine's token go there."""
+    if value is None:
+        return "https://storage.googleapis.com"
+    port = urlsplit(value).port
+    if not port or value != f"http://127.0.0.1:{port}":
+        raise ValueError("LOCAL_STORAGE must be a loopback origin")
+    return value
+
+
+ORIGIN = origin(os.environ.get("LOCAL_STORAGE"))    # read at import, so nothing starts on a wrong one
 
 
 @dataclass(frozen=True)
@@ -70,7 +85,7 @@ class Objects:
         return f"{self.google.project}-firm-{part.suffix}"
 
     def url(self, part: Part) -> str:
-        return f"https://storage.googleapis.com/storage/v1/b/{self.bucket(part)}/o/{quote(part.name, safe='')}"
+        return f"{ORIGIN}/storage/v1/b/{self.bucket(part)}/o/{quote(part.name, safe='')}"
 
     def fetch(self, part: Part, generation: int) -> bytes:
         raw = self.request(f"{self.url(part)}?alt=media&ifGenerationMatch={generation}", part.size)
@@ -84,7 +99,7 @@ class Objects:
         return raw
 
     def write(self, part: Part, data: bytes) -> int:
-        url = f"https://storage.googleapis.com/upload/storage/v1/b/{self.bucket(part)}/o"
+        url = f"{ORIGIN}/upload/storage/v1/b/{self.bucket(part)}/o"
         url += f"?uploadType=media&ifGenerationMatch=0&name={quote(part.name, safe='')}"
         return self.generation(part, self.request(url, 65536, data) or b"")
 

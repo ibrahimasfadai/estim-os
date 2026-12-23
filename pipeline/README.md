@@ -152,6 +152,9 @@ settings select the same checks during replay. Earlier results keep their origin
   total without increasing it. The check requires complete stated quantities, compatible work and units,
   distinct locations and exact sources. A proposed nine stays open with a difference of one. Incomplete
   evidence leaves the sum blank. The estimator can review the linked counts in either case.
+  A quantity that the reading marks as stated is no sum when each count linked to its post holds that number, as
+  when two documents both say 14. Its own quote then decides its mark. The sum decides when two counts are to be
+  added, or when a count planned for the post is left out.
 - A purchase names the material requirements it covers in `materialIds`. Check `integrated.closing.missing_materials`
   for gaps. These links alone cannot verify the article, amount or responsibility for supply. For a purchase
   on a grouped post, open the supply question beside the quantity to compare the purchase and installation

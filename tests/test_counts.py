@@ -25,6 +25,7 @@ from pipeline.check import (
     place_marks,
     post_marks,
 )
+from pipeline.run import result
 
 APP = Path(__file__).resolve().parents[1] / "app"
 
@@ -361,3 +362,37 @@ def test_a_guide_count_leaves_each_mark_and_number_as_a_result_built_before_show
                                       for r in GUIDED])
     assert (bundle["tables"], bundle["posts"], report["counts"]) == (before["tables"], before["posts"], was["counts"])
     assert none == {"counts": {}, "posts": {}}
+
+
+def test_a_stated_quantity_that_nothing_is_added_to_is_judged_by_its_own_quote(tmp_path):
+    """Each post quotes a line that prints its quantity. The sum check decides only where counts are added, one of them
+    is another number or belongs to someone else, or one planned for the post is left out."""
+    text = ["Installera 14 st laddboxar", "Laddbox 14 st", "9 st takarmaturer i hus A", "9 st takarmaturer i hus B",
+            "196 st armaturer", "127 st lampor", "15 st lampor i pentry", "6 st stolpar",
+            "Montera 3 st uttag Vit Plan 1"]
+    quotes = [{"d": "D1", "p": 1, "line": i, "endLine": i, "q": q} for i, q in enumerate(text, 1)]
+
+    def count(nr, line, n, role="add", **part):
+        given = {"action": "", "item": "", "spec": "", "unit": "st", "location": "", **part}
+        return {"what": text[line - 1], "n": n, "how": "", "src": quotes[line - 1], "refs": [], "guide": None,
+                "posts": [nr], "part": {"index": line, "role": role, **given}, "_origin": line}
+
+    tallies = [count("1.1", 1, 14), count("1.1", 2, 14, "check"), count("1.2", 3, 9), count("1.2", 4, 9),
+               count("1.3", 5, 196), count("1.4", 7, 15), count("1.5", 8, 6, "other"),
+               count("1.6", 9, 3, action="Montera", item="uttag", spec="Vit", location="Plan 1")]
+    posts = [post("1.1", 14, "B", quotes[0]), post("1.2", 9, "B", quotes[2]), post("1.3", 196, "B", quotes[4]),
+             post("1.4", 127, "B", quotes[5]), post("1.5", 6, "B", quotes[7]),
+             dict(post("1.6", 3, "R", quotes[8]), name="Montera uttag Vit")]
+    planned = [(t["_origin"], t["posts"]) for t in tallies] + [(10, ["1.3"])]
+    plan = [{"index": i, "posts": nrs, "status": "matched", "delivered": nrs} for i, nrs in planned]
+    data = {"files": [{"id": "D1", "name": "Beskrivning.pdf", "sha256": "a", "bytes": 1, "kind": "pdf",
+                       "pages": [{"p": 1, "w": 595, "h": 842, "text": "\n".join(text)}]}]}
+    lines = tmp_path / "b" / "lines" / "D1.json"
+    lines.parent.mkdir(parents=True)
+    lines.write_text(json.dumps([[[10, 10 + 3 * i, 70, 2, t] for i, t in enumerate(text)]]))
+    closing = {"missing_materials": {}, "assumptions": [], "unresolved_tallies": []}
+    files, _ = result(tmp_path, data, {"posts": posts, "tallies": tallies, "krav": [], "products": [],
+                                       "_audit": {"closing": closing, "tally_plan": {"observations": plan}}},
+                      "2026-01-01T00:00:00+00:00")
+    assert {p["nr"]: p["lvl"] for p in files["bundle.json"]["posts"]} == {
+        "1.1": "B", "1.2": "A", "1.3": "A", "1.4": "A", "1.5": "A", "1.6": "R"}

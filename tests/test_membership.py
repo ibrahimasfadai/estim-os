@@ -27,7 +27,6 @@ from api.identity import NoAccess  # noqa: E402
 from api.postgres import Database  # noqa: E402
 from pipeline import save  # noqa: E402
 
-RUN = "20260101-000000"
 INDEX = b"<!doctype html><title>Estim</title>"
 
 
@@ -86,29 +85,28 @@ def firm(db):
     return db.execute("INSERT INTO firms (name) VALUES ('Firma') RETURNING id").fetchone()[0]
 
 
-def invent(root: Path) -> None:
-    """One finished run of the project demo, and the built app."""
-    d = root / "runs" / "demo" / RUN
-    save(d / "bundle.json", {"meta": {"id": "demo", "name": "Demo", "addedAt": RUN},
-                             "posts": [{"nr": "1.1", "sec": "1", "name": "Laddbox", "q": 6, "unit": "st", "t": 1.5}],
-                             "krav": [{"id": "K1", "text": "Laddboxar monteras", "posts": ["1.1"]}]})
-    save(d / "report.json", {"posts": 1, "hours": 9.0})
-    save(d / "intake.json", {"files": []})
-    save(d / "b" / "pages" / "D1-1.webp", b"RIFF....WEBP")
+def built(root: Path) -> None:
+    """The built app."""
     save(root / "app" / "index.html", INDEX)
     save(root / "app" / "assets" / "main.js", b"export {}")
 
 
-def tender(db, root, company, *, finished=True):
-    slug = str(db.execute("INSERT INTO tenders (firm, name, run_id) VALUES (%s,'Demo',%s) RETURNING id",
-                          (company, RUN if finished else None)).fetchone()[0])
-    invent(root)
-    (root / "runs/demo").rename(root / "runs" / slug)
-    run = root / "runs" / slug / RUN
-    if not finished:
-        (run / "bundle.json").unlink()
-        (run / "report.json").unlink()
-    return slug
+def tender(db, company, account) -> tuple[str, str]:
+    """A tender the account uploaded to the company, waiting to be read: its id and its reading's."""
+    slug = db.execute("INSERT INTO tenders (firm, name, managed) VALUES (%s,'Demo',true) RETURNING id",
+                      (company,)).fetchone()[0]
+    assign(db, company, slug, account, "owner")
+    suffix = uuid.uuid4().hex[:20]
+    db.execute("INSERT INTO firm_buckets VALUES (%s,%s) ON CONFLICT DO NOTHING", (company, suffix))
+    db.execute("INSERT INTO tender_creators VALUES (%s,%s)", (company, account))
+    db.execute("INSERT INTO reading_grants VALUES (%s,%s)", (company, account))
+    db.execute("INSERT INTO uploads (firm, tender, person, request, suffix, state)"
+               " SELECT firm, %s, %s, %s, suffix, 'sealed' FROM firm_buckets WHERE firm = %s",
+               (slug, account, uuid.uuid4(), company))
+    run = db.execute("INSERT INTO jobs (firm, tender, person, suffix, inputs, state)"
+                     " SELECT firm, tender, person, suffix, '[]', 'queued' FROM uploads WHERE tender = %s RETURNING id",
+                     (slug,)).fetchone()[0]
+    return str(slug), str(run)
 
 
 def assign(db, company, slug, account, role="editor"):
@@ -123,8 +121,8 @@ def public() -> str | None:
 
 @pytest.fixture
 def server(cluster, owner, tmp_path, google, public):
-    data = Database(cluster + " user=estim_app", tmp_path / "runs", size=1)
-    srv = serve.server(data, tmp_path / "projects", app=tmp_path / "app", public=public, google=google.google())
+    srv = serve.server(Database(cluster + " user=estim_app", size=1), google.google(), app=tmp_path / "app",
+                       public=public)
     threading.Thread(target=srv.serve_forever, args=(0.01,), daemon=True).start()
     try:
         yield srv
@@ -164,81 +162,80 @@ def member(db, google, port, company, name, role="member"):
     return pid, client
 
 
-def edit(pid, value):
-    return {"by": str(pid), "id": str(uuid.uuid4()), "kind": "note", "key": "1.1", "run_id": RUN, "value": value}
-
-
-def test_identical_tenders_restrict_every_route_and_retry_to_the_assignment(site, owner, google, tmp_path):
+def test_a_tender_is_there_for_those_assigned_to_it_and_each_does_only_what_their_role_may(site, owner, google):
+    """Two firms with a tender of the same name. Who may delete one, download its files and correct it is in
+    tests/test_managed_service.py, and who may set its bid status is below."""
     port, data = site
     a, b = firm(owner), firm(owner)
-    one, two = tender(owner, tmp_path, a), tender(owner, tmp_path, b)
-    pending = tender(owner, tmp_path, a, finished=False)
-    pid, user = member(owner, google, port, a, "estimator")
-    other, outsider = member(owner, google, port, b, "other")
-    _, admin = member(owner, google, port, a, "admin", "admin")
-    view, viewer = member(owner, google, port, a, "viewer")
-    assign(owner, a, one, pid)
-    assign(owner, a, pending, pid)
+    (pid, user), (edits, editor), (view, viewer), (_, boss), (other, outsider) = (
+        member(owner, google, port, company, name, role) for company, name, role in [
+            (a, "owner", "member"), (a, "editor", "member"), (a, "viewer", "member"), (a, "admin", "admin"),
+            (b, "other", "admin")])
+    (one, run), (two, theirs) = tender(owner, a, pid), tender(owner, b, other)
+    assign(owner, a, one, edits)
     assign(owner, a, one, view, "viewer")
-    assign(owner, b, two, other)
     with pytest.raises(psycopg.errors.ForeignKeyViolation):
         assign(owner, b, one, other)
-    base = f"/api/projects/{one}"
-    log = base + "/changes"
-    note = edit(pid, "Private A")
-    assert user("POST", log, note)[0] == 201
-    assert user("POST", log, note)[0] == 200
-    assert outsider("POST", f"/api/projects/{two}/changes",
-                    {**edit(other, "Private B"), "id": note["id"]})[0] == 201
-    for client, expected in [(user, {one, pending}), (admin, set()), (outsider, {two}), (viewer, {one})]:
-        assert {p["id"] for p in json.loads(client("GET", "/api/projects")[2])} == expected
-        assert (b"Private A" in client("GET", "/api/changes")[2]) == (one in expected)
-        assert (b"Private B" in client("GET", "/api/changes")[2]) == (two in expected)
-        assert (b"Private A" in client("GET", f"/api/changes?slug={one}")[2]) == (one in expected)
-        for path in [base, base + "/state", base + "/labels", f"/b/{one}/pages/D1-1.webp", base + "/runs/" + RUN]:
-            assert client("GET", path)[0] == (200 if one in expected else 403), path
-        if client != user:
-            assert client("POST", log, edit(view, "forbidden"))[0] == 403
-            assert client("DELETE", base)[0] == 403
-            assert client("GET", f"/api/projects/{pending}/runs/{RUN}")[0] == 403
-            for action in ("cancel", "retry"):
-                assert client("POST", f"{base}/runs/{RUN}/{action}")[0] == 403
-    assert user("POST", f"{base}/runs/{RUN}/cancel")[0] == 409
-    assert json.loads(viewer("GET", base + "/state")[2])["state"]["notes"]["1.1"] == "Private A"
-    assert user("GET", f"/b/{one}/../../{two}/{RUN}/bundle.json")[0] == 403
-    assert user("GET", f"/api/projects/{one}/runs/..%2F{two}%2F{RUN}")[0] == 404
-    assert user("POST", log, edit(other, "wrong account"))[0] == 401
-    assert Client(port, user.cookie)("POST", log, note)[0] == 401
-    assert user("POST", base, {})[0] == 403
-    assert user("GET", f"/api/projects/{pending}/runs/{RUN}")[0] == 200
-    (tmp_path / "runs" / one / "linked").symlink_to(tmp_path / "runs" / two / RUN)
-    assert user("GET", base + "/runs/linked")[0] == 404
+    enrol(owner, google, a, "colleague")
+    at, colleague = f"/api/projects/{one}", {"uid": google.account("colleague@example.test")["localId"]}
+    everyone = {"owner": user, "editor": editor, "viewer": viewer, "admin": boss, "outsider": outsider}
+    for name, client in everyone.items():
+        assigned = name in ("owner", "editor", "viewer")
+        assert [p["id"] for p in json.loads(client("GET", "/api/projects")[2])] == (
+            [one] if assigned else [two] if name == "outsider" else []), name
+        assert client("GET", f"{at}/runs/{run}")[0] == (200 if assigned else 403), name
+    assert user("GET", f"{at}/runs/{theirs}")[0] == 404
+    # The cookie alone, as from a tab that knows no session, reads no tender and changes nothing.
+    bare = Client(port, user.cookie)
+    assert (bare("GET", f"{at}/runs/{run}")[0], bare("POST", f"{at}/runs/{run}/cancel")[0]) == (403, 401)
+
+    member_of_firm = f"/api/firms/{a}/members"
+    for method, path, body, may in [
+            ("POST", f"{at}/runs/{run}/retry", None, {"owner": 409}),    # the reading waits already
+            ("POST", f"{at}/runs/{run}/cancel", None, {"owner": 202}),
+            ("POST", f"{at}/members", {**colleague, "role": "viewer"}, {"owner": 204}),
+            ("DELETE", f"{at}/members", colleague, {"owner": 204}),
+            ("POST", member_of_firm, {"email": "other@example.test"}, {"admin": 201}),
+            ("DELETE", member_of_firm, colleague, {"admin": 204})]:
+        for name in ("outsider", "viewer", "editor", "admin", "owner"):
+            assert everyone[name](method, path, body)[0] == may.get(name, 403), (name, method, path)
+    assert json.loads(user("GET", f"{at}/runs/{run}")[2])["reason"] == "cancelled"
+
     # The same physical connection also denies reads with no context after a rollback.
     with pytest.raises(RuntimeError), data.request(user.cookie) as scoped:
-        assert len(scoped.changes()) == 1
+        assert len(scoped.listed()) == 1
         raise RuntimeError
     with data.pool.connection() as db:
-        for table in ("memberships", "assignments", "tenders", "changes"):
+        for table in ("memberships", "assignments", "tenders", "uploads", "job_status"):
             assert db.execute(f"SELECT * FROM {table}").fetchall() == []
-    with pytest.raises(psycopg.errors.InsufficientPrivilege), data.request(viewer.cookie) as scoped:
-        scoped.add(one, RUN, edit(view, "forbidden"), "viewer@example.test")
 
 
-def test_only_the_tender_owner_can_assign_a_current_member_and_revoke_them(site, owner, google, tmp_path):
+def test_a_tender_not_marked_as_managed_is_refused_on_every_route_and_is_in_no_list(site, owner, google):
+    port, _ = site
+    company = firm(owner)
+    pid, user = member(owner, google, port, company, "owner")
+    slug, run = tender(owner, company, pid)
+    own = [(method, pattern.replace("<slug>", slug).replace("<run_id>", run).replace("<action>", "export")
+            .replace("<*path>", "manifest.json")) for method, pattern, _ in serve.ROUTES if "<slug>" in pattern]
+    owner.execute("UPDATE tenders SET managed = false")
+    assert len(own) > 10 and [(*route, code) for route in own if (code := user(*route, {})[0]) != 403] == []
+    owner.execute("DELETE FROM jobs")
+    assert user("GET", "/api/projects")[2] == b"[]"
+
+
+def test_only_the_tender_owner_can_assign_a_current_member_and_revoke_them(site, owner, google):
     port, _ = site
     a, b = firm(owner), firm(owner)
-    slug = tender(owner, tmp_path, a)
     pid, user = member(owner, google, port, a, "owner")
     _, admin = member(owner, google, port, a, "admin", "admin")
-    _, outsider = member(owner, google, port, b, "other")
-    assign(owner, a, slug, pid, "owner")
-    path = f"/api/projects/{slug}"
-    access = path + "/members"
+    member(owner, google, port, b, "other")
+    slug, run = tender(owner, a, pid)
+    path = f"/api/projects/{slug}/runs/{run}"
+    access = f"/api/projects/{slug}/members"
     uid = google.account("admin@example.test")["localId"]
     foreign = google.account("other@example.test")["localId"]
     assert admin("POST", access, {"uid": uid, "role": "editor"})[0] == 403
     assert user("POST", access, {"uid": foreign, "role": "viewer"})[0] == 403
-    assert outsider("GET", path)[0] == 403
     assert user("POST", access, {"uid": uid, "role": "owner"})[0] == 403
     assert user("POST", access, {"uid": uid, "role": "editor"})[0] == 204
     assert admin("GET", path)[0] == 200
@@ -261,12 +258,16 @@ def test_an_invitation_lets_in_only_the_person_it_is_for_once_and_within_a_day(s
     assert owner.execute("SELECT role FROM memberships ORDER BY role").fetchall() == [("admin",), ("member",)]
     owner.execute("UPDATE invitations SET expires = expires - interval '1 day'")
     assert enter(other) == 403
+    google.set({"refuse": "Quota exceeded for project 111122223333."})
+    refused = admin("POST", f"/api/firms/{company}/members", {"email": people[0]["email"]})
+    assert (refused[0], refused[2]) == (502, b'{"error": "account lookup failed"}')    # and not in Google's words
 
 
-def test_an_editor_sets_the_bid_status_a_viewer_reads_it_and_another_firm_does_neither(site, owner, google, tmp_path):
+def test_an_editor_sets_the_bid_status_a_viewer_reads_it_and_another_firm_does_neither(site, owner, google):
     port, data = site
     a, b = firm(owner), firm(owner)
-    one = tender(owner, tmp_path, a)
+    uploader, _ = enrol(owner, google, a, "uploader")
+    one, _ = tender(owner, a, uploader)
     pid, editor = member(owner, google, port, a, "editor")
     view, viewer = member(owner, google, port, a, "viewer")
     _, outsider = member(owner, google, port, b, "other")
@@ -309,18 +310,18 @@ def test_an_editor_sets_the_bid_status_a_viewer_reads_it_and_another_firm_does_n
 
 
 @pytest.mark.parametrize("table", ["tenders", "firms", "reading_results"])    # of the last it reads some columns only
-def test_the_api_does_not_start_while_a_table_it_reads_has_no_row_security(cluster, owner, tmp_path, table):
+def test_the_api_does_not_start_while_a_table_it_reads_has_no_row_security(cluster, owner, table):
     url, name = cluster + " user=estim_app", sql.Identifier(table)
     owner.execute(sql.SQL("ALTER TABLE {} DISABLE ROW LEVEL SECURITY").format(name))
     with pytest.raises(ValueError, match="row security"):
-        Database(url, tmp_path)
+        Database(url)
     owner.execute(sql.SQL("ALTER TABLE {} ENABLE ROW LEVEL SECURITY").format(name))
-    Database(url, tmp_path).pool.close()
+    Database(url).pool.close()
 
 
 @contextmanager
 def replica(cluster, root, *flags):
-    env = {**os.environ, "DATABASE_URL": cluster + " user=estim_app", "ESTIM_DATA": str(root)}
+    env = {**os.environ, "DATABASE_URL": cluster + " user=estim_app", "TMPDIR": str(root)}
     with subprocess.Popen([sys.executable, "-I", str(ROOT / "tests/replica.py"), "--port", "0", *flags],
                           stdout=subprocess.PIPE, text=True, env=env) as process:
         try:

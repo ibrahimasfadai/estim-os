@@ -1,7 +1,7 @@
 """No test reaches Google. urlopen refuses unless the test fakes it, or the address is a server the test started on
 this machine: a reading whose test lacked one step's saved answer once asked Vertex AI from a machine whose
 $ESTIM_DATA holds a project. Every server a test starts has the stand-in log-in service of
-tests/standin_google.py in Google's place, with no account and the config README sets."""
+tests/standin_identity.py in Google's place, with no account and the config README sets."""
 import os
 import sys
 import urllib.parse

@@ -15,6 +15,5 @@ RUN pip install --no-cache-dir --disable-pip-version-check --require-hashes --on
 COPY api/*.py api/
 COPY --from=browser /app/dist app/dist/
 COPY deploy/managed/start.sh .
-ENV ESTIM_DATA=/tmp/estim
 USER nobody
 CMD ["/bin/sh", "start.sh"]

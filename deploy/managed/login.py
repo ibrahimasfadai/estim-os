@@ -39,27 +39,24 @@ def browser(port: int) -> Client:
 
 
 def assign(uid: str):
-    firm, person, tender = uuid4(), uuid4(), uuid4()
+    firm, person = uuid4(), uuid4()
     with psycopg.connect(host="/cloudsql", dbname="postgres", user="postgres") as db:
         db.execute("INSERT INTO estim.firms (id, name) VALUES (%s, 'Demo')", (firm,))
         db.execute("INSERT INTO estim.people (id, issuer, uid) VALUES (%s, %s, %s)", (person, PROJECT, uid))
         db.execute("INSERT INTO estim.memberships VALUES (%s, %s, 'member')", (firm, person))
-        db.execute("INSERT INTO estim.tenders (firm, id, name, run_id) VALUES (%s, %s, 'Demo', 'run1')", (firm, tender))
-        db.execute("INSERT INTO estim.assignments VALUES (%s, %s, %s, 'viewer')", (firm, tender, person))
-    return firm, str(person), str(tender)
+    return firm, str(person)
 
 
-# serve.py with --public and no DATABASE_URL, outside the identity simulator, must fail before serving.
-Path(os.environ["ESTIM_DATA"], "runs").mkdir(parents=True, exist_ok=True)
-legacy = subprocess.run([sys.executable, "-I", "api/serve.py", "--public", origin],
-                        env={"ESTIM_DATA": os.environ["ESTIM_DATA"]}, capture_output=True, timeout=10)
-assert legacy.returncode == 2 and b"DATABASE_URL is required" in legacy.stderr
+# serve.py without DATABASE_URL must fail before serving.
+alone = subprocess.run([sys.executable, "-I", "api/serve.py", "--public", origin], env={}, capture_output=True,
+                       timeout=10)
+assert alone.returncode == 2 and b"DATABASE_URL is required" in alone.stderr
 workbook = review.excel(dict(name="Demo", posts=[], hours=0, products=[], history=[]), [])
 assert openpyxl.load_workbook(io.BytesIO(workbook))["Kalkyl"]["B2"].value == "Demo"
 
 identity = Identity(port=9192)
 try:
-    firm, person, tender = assign(identity.add(email, password))
+    firm, person = assign(identity.add(email, password))
     first, second = browser(9191), browser(9193)
     status, _, page = first("GET", "/logga-in")
     assert status == 200 and b"/assets/" in page
@@ -83,8 +80,7 @@ try:
         status, _, body = second("GET", "/api/me")
         who = json.loads(body)
         assert status == 200 and who["id"] == person and who["email"] == email and who["session"] == session
-        status, _, body = second("GET", f"/api/projects/{tender}/state")
-        assert status == 200 and json.loads(body)["run_id"] == "run1"
+        assert [f["id"] for f in who["firms"]] == [str(firm)]  # read by the second instance as this person
         assert second("POST", "/api/logout")[0] == 401  # missing the tab's session ID
         tab = {"X-Estim-Session": session}
         if login == 2:

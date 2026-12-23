@@ -150,7 +150,6 @@ def test_a_post_with_no_quantity_or_no_time_adds_no_hours():
 
 
 def test_the_report_gives_the_total_hours_to_one_decimal():
-    """The project list shows the report's hours (api/store.py)."""
     assert report_of({"nr": "1.1", "q": 6, "t": 0.42})["hours"] == 2.5
 
 

@@ -1,247 +1,25 @@
-"""A tender's upload, its reading and its removal (see api/README.md). The API starts pipeline/run.py as a process of
-its own and tells the app only what the run folder holds, so it can stop and start again without losing a reading."""
-import email.message
-import email.parser
-import fcntl
+"""What the run folder of a reading holds, read by the worker while the reader writes it and once it has ended. The
+reader's files can hold tender text and Google's own words, so only what is checked here leaves the folder. Beside it,
+the refusal every route answers with and the limit on an upload."""
 import hashlib
 import json
 import math
-import os
-import shutil
-import signal
-import subprocess
-import sys
-import tempfile
-import threading
-import time
-from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager, suppress
-from datetime import UTC, datetime
 from pathlib import Path
 
-from api.store import SLUG, Store
-
-ROOT = Path(__file__).resolve().parents[1]
 MAX_UPLOAD = 4 << 30
-CHUNK = 1 << 20
-MAX_PART_HEAD = 16 << 10
-GONE = ".removing-"
-NOT_STARTED = "the reading could not start; the server's log says why"
-BEGIN = 60
 
 
 class Refused(Exception):
-    """A request refused with status and why, which the browser gets; logged, when given, goes to the server's log and
-    not to the browser."""
+    """A request refused with status and why, which the browser gets."""
 
-    def __init__(self, status: int, why: str, logged: str | None = None):
+    def __init__(self, status: int, why: str):
         super().__init__(why)
         self.status = status
-        self.logged = logged
-
-
-def folder(runs: Path, slug: str, run_id: str) -> Path | None:
-    """runs/<slug>/<run_id>, when both names are folders there; a name never leaves runs/."""
-    d = runs / slug
-    if not SLUG.fullmatch(slug) or d not in runs.iterdir() or not d.is_dir():
-        return None
-    run = d / run_id
-    if run.name == run_id and run in d.iterdir() and not run.is_symlink() and run.is_dir():
-        return run
-    return None
-
-
-def upload(projects: Path, runs: Path, slug: str, ctype: str, length: int | None, body, name: str, by: str) -> str:
-    """Store a multipart/form-data body of length bytes as the tender of the new project slug, start its reading and
-    return the run id. Each file part goes to projects/<slug>/tender/ at the path its filename names; who uploaded it,
-    when, and the name the project is shown by, when given, to projects/<slug>/upload.json. The files land in a folder
-    of their own first, which becomes the project only when every file is in: a refused upload leaves nothing, also one
-    whose reading could not start. Raises Refused."""
-    if not SLUG.fullmatch(slug):
-        raise Refused(400, f"a project slug is 1 to 63 of a-z, 0-9 and -, starting with a letter or digit: {slug!r}")
-    if length is None:
-        raise Refused(411, "an upload needs Content-Length")
-    if length > MAX_UPLOAD:
-        raise Refused(413, f"an upload takes at most {MAX_UPLOAD >> 30} GiB")
-    head = email.message.Message()
-    head["Content-Type"] = ctype
-    boundary = head.get_param("boundary")
-    if head.get_content_type() != "multipart/form-data" or not isinstance(boundary, str):
-        raise Refused(400, "an upload is multipart/form-data, one part per file")
-    if taken(projects, runs, slug):
-        raise Refused(409, f"project {slug} exists; an upload makes a new project")
-    projects.mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(prefix=".upload-", dir=projects))
-    try:
-        if not receive(body, length, boundary.encode(), staging / "tender"):
-            raise Refused(400, "the upload holds no file")
-        made = {"by": by, "at": datetime.now(UTC).isoformat(timespec="seconds"), "name": name.strip() or None}
-        (staging / "upload.json").write_text(json.dumps(made, ensure_ascii=False))
-        # Reserve the name together with removal and other uploads. Waiting for the reader to start
-        # (up to BEGIN seconds) only needs to exclude actions on this project.
-        with ExitStack() as held:
-            with locked(runs):
-                if taken(projects, runs, slug):
-                    raise Refused(409, f"project {slug} exists; an upload makes a new project")
-                run_id = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
-                try:
-                    (runs / slug).mkdir()
-                except OSError as e:
-                    why = f"reading {slug}/{run_id} could not start: {type(e).__name__}: {e}"
-                    raise Refused(503, NOT_STARTED, why) from None
-                try:
-                    held.enter_context(locked(runs / slug))
-                    staging.rename(projects / slug)
-                except BaseException:
-                    (runs / slug).rmdir()
-                    raise
-            try:
-                start(projects, runs, slug, run_id)
-            except Refused:
-                (projects / slug).rename(staging)
-                shutil.rmtree(runs / slug, ignore_errors=True)
-                raise
-    except BaseException:
-        shutil.rmtree(staging, ignore_errors=True)
-        raise
-    return run_id
-
-
-def taken(projects: Path, runs: Path, slug: str) -> bool:
-    return any(os.path.lexists(p) for p in (projects / slug, runs / slug, *removal_paths(projects, runs, slug)))
-
-
-@contextmanager
-def locked(directory: Path, *, wait: bool = True) -> Iterator[None]:
-    """Lock the directory itself, so no extra file outlives removal. It may have moved while we waited."""
-    with ExitStack() as held:
-        try:
-            fd = os.open(directory, os.O_RDONLY)
-            held.callback(os.close, fd)
-            fcntl.flock(fd, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
-            current = os.path.samestat(directory.stat(), os.fstat(fd))
-        except FileNotFoundError:
-            current = False
-        except BlockingIOError:
-            raise Refused(409, "the project is being read; cancel the reading first") from None
-        if not current:
-            raise Refused(404, "no such project")
-        yield
-
-
-def receive(body, length: int, boundary: bytes, tender: Path) -> list[str]:
-    """Write each part of a multipart/form-data body to tender/, at the path its filename names, as it streams in.
-    Returns the names."""
-    delim, buf, left, names = b"\r\n--" + boundary, b"\r\n", length, []
-
-    def more() -> bool:
-        nonlocal buf, left
-        chunk = body.read(min(CHUNK, left)) if left else b""
-        if not chunk:
-            return False
-        buf, left = buf + chunk, left - len(chunk)
-        return True
-
-    def upto(mark: bytes, sink, most: int | None = None) -> None:
-        """Pass what comes before mark to sink as it streams in, or in one piece of at most `most` bytes, and drop
-        mark."""
-        nonlocal buf
-        while (i := buf.find(mark)) < 0:
-            if most is None and len(buf) >= len(mark):
-                sink(buf[:len(buf) - len(mark) + 1])
-                buf = buf[len(buf) - len(mark) + 1:]
-            if (most is not None and len(buf) > most) or not more():
-                raise Refused(400, "the upload is not multipart/form-data as its Content-Type says")
-        sink(buf[:i])
-        buf = buf[i + len(mark):]
-
-    upto(delim, lambda _: None)
-    while True:
-        while len(buf) < 2 and more():
-            pass
-        if buf.startswith(b"--"):
-            return names
-        upto(b"\r\n", lambda _: None, 1024)
-        head: list[bytes] = []
-        upto(b"\r\n\r\n", head.append, MAX_PART_HEAD)
-        name = email.parser.HeaderParser().parsestr(b"".join(head).decode("utf-8", "replace")).get_filename()
-        if name is None:
-            raise Refused(400, "each part of an upload is a file with a filename")
-        try:
-            path = place(tender, name)
-            with path.open("xb") as f:
-                upto(delim, f.write)
-        except (TimeoutError, ConnectionError):     # the connection's, while the next piece is read
-            raise
-        except OSError as e:
-            raise Refused(400, f"the file {name!r} cannot be stored: {e.strerror}") from None
-        names.append(name)
-
-
-def place(tender: Path, name: str) -> Path:
-    """Where the file name is stored: inside tender, at the relative path it gives with / between folders. A name
-    that would leave tender is refused."""
-    parts = name.split("/")
-    if "\\" in name or "\0" in name or any(p in ("", ".", "..") for p in parts):
-        raise Refused(400, f"the file name {name!r} is not a path inside the tender folder")
-    path = tender.joinpath(*parts)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    return path
-
-
-def start(projects: Path, runs: Path, slug: str, run_id: str) -> None:
-    """Start pipeline/run.py on the project's tender as a process of its own, which outlives the API, its output in
-    the run's log.txt. Returns when the process holds the run's lock or has begun and ended. Raises Refused (503) when
-    the reading could not start: the run's folder or the process could not be made, the process ended before it began,
-    or it had not begun after BEGIN seconds, and is stopped; why goes to the server's log."""
-    run = runs / slug / run_id
-    try:
-        run.mkdir(parents=True, exist_ok=True)
-        begun = starts(run)
-        with (run / "log.txt").open("ab") as log:
-            proc = subprocess.Popen([sys.executable, "-I", str(ROOT / "pipeline" / "run.py"),
-                                     str(projects / slug / "tender"), slug, "--run-id", run_id, "--runs", str(runs)],
-                                    stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                    start_new_session=True,
-                                    env={k: v for k, v in os.environ.items() if k != "DATABASE_URL"})
-    except OSError as e:
-        raise Refused(503, NOT_STARTED, f"reading {slug}/{run_id} could not start: {type(e).__name__}: {e}") from None
-    threading.Thread(target=proc.wait, daemon=True).start()
-    until = time.monotonic() + BEGIN
-    while proc.poll() is None and holder(run) is None:
-        if time.monotonic() > until:
-            with suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGKILL)
-            proc.wait()
-            raise Refused(503, NOT_STARTED, f"reading {slug}/{run_id} had not begun after {BEGIN} s, so it was stopped")
-        time.sleep(0.02)
-    if proc.poll() is not None and starts(run) == begun:
-        said = (run / "log.txt").read_text(errors="replace").strip().splitlines()[-1:] or ["nothing"]
-        raise Refused(503, NOT_STARTED, f"reading {slug}/{run_id} ended before it began, with exit status "
-                                        f"{proc.returncode}; its log ends: {said[0]}")
-
-
-def starts(run: Path) -> int:
-    """How many times a process has begun to read run."""
-    return sum(e["step"] == "run" and e["event"] == "start" for e in events(run))
-
-
-def holder(run: Path) -> int | None:
-    """The pid of the process that reads run now, 0 while it has not written it, or None when none does."""
-    try:
-        with (run / "lock").open() as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            except BlockingIOError:
-                return int(lock.read() or 0)
-            return None
-    except FileNotFoundError:
-        return None
 
 
 def events(run: Path) -> list[dict]:
-    """The run's events, oldest first, but a last line the pipeline is still writing, each without its why: that is
-    English for the owner and can hold Google's whole answer, and the app says why from reason."""
+    """The run's events, oldest first, but a last line the pipeline is still writing, each without its why: that can
+    hold Google's whole answer, and the app says why from reason."""
     raw = (run / "events.jsonl").read_bytes() if (run / "events.jsonl").is_file() else b""
     lines = raw[:raw.rfind(b"\n") + 1].splitlines()
     return [{k: v for k, v in json.loads(line).items() if k != "why"} for line in lines]
@@ -259,21 +37,8 @@ def step(run: Path) -> str | None:
     return next((s for s in reversed(STEPS) if s in started), None)
 
 
-def status(run: Path) -> dict:
-    """Whether a process reads run now, its file check (null before intake wrote it), its events, oldest first, and the
-    server's time, against which the app counts how long a step has run."""
-    check = run / "files.json"
-    return {"run_id": run.name, "running": holder(run) is not None,
-            "files": json.loads(check.read_bytes()) if check.is_file() else None, "events": events(run),
-            "now": datetime.now(UTC).isoformat(timespec="milliseconds")}
-
-
-def latest(project: Path) -> Path | None:
-    return max((r for r in project.iterdir() if not r.is_symlink() and r.is_dir()), key=lambda r: r.name, default=None)
-
-
 def attempt(run: Path) -> str:
-    """A missing first lock also has an identity, so retry can be conditional after an interrupted launch."""
+    """The invocation that reads the run, by when it took the lock, as preview.json names it."""
     try:
         return str((run / "lock").stat().st_mtime_ns)
     except FileNotFoundError:
@@ -401,171 +166,11 @@ def failure(run: Path) -> dict:
     return told
 
 
-def preview(store: Store, run: Path, told: list[dict]) -> dict | None:
-    """Only the current invocation of the reading the project list shows. A killed reader can leave a snapshot,
-    and a retry takes the same folder and rewrites its lock. Looking here must never pin a result."""
-    last = next((e for e in reversed(told) if e["step"] == "run"), None)
-    if not last or last["event"] != "start":
-        return None
-    with suppress(OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
-        data = json.loads((run / "preview.json").read_bytes())
-        if (data["slug"] == run.parent.name and data["run_id"] == run.name and _valid(data)
-                and run == latest(run.parent) and not store.finished(run.parent.name) and holder(run)
-                and data["attempt"] == attempt(run) and not (run / f".preview-cancelled-{data['attempt']}").exists()):
-            return data
-    return None
-
-
-def uploaded(projects: Path, slug: str) -> bool:
-    """Whether the app's upload made the project. Only such a project is removed: the others are the test tenders,
-    whose folders hold the firm's offer and the readings the scorecard rests on."""
-    return (projects / slug / "upload.json").is_file()
-
-
-def name(projects: Path, slug: str) -> str:
-    """The name the upload gave the project, or its slug."""
-    path = projects / slug / "upload.json"
-    return (json.loads(path.read_text()).get("name") if path.is_file() else None) or slug
-
-
-def unfinished(runs: Path, projects: Path, finished: set[str]) -> list[dict]:
-    """One entry per project in runs/ that has no finished run, newest first: its latest run, when that run was made,
-    whether a process reads it now, and the event its last invocation ended with (null while none has)."""
-    out = [p for d in runs.iterdir() if d.name not in finished and SLUG.fullmatch(d.name)
-           and (p := pending(d, projects))]
-    return sorted(out, key=lambda p: p["addedAt"], reverse=True)
-
-
 def linked_run(run: Path) -> bool:
     # Asset paths resolve relative to b. Its root and files read directly must stay in this run.
     direct = ("b", "b/labels.json", "bundle.json", "report.json", "intake.json", "files.json",
               "events.jsonl", "attempts.jsonl", "run.json", "lock")
     return run.is_symlink() or any((run / name).is_symlink() for name in direct)
-
-
-def pending(d: Path, projects: Path, *, private_name: str | None = None) -> dict | None:
-    """The latest reading of one project, after checking access to that folder."""
-    if not d.is_dir() or not (run := latest(d)):
-        return None
-    if private_name is not None and linked_run(run):
-        return None
-    meta = run / "run.json"
-    told = [e for e in events(run) if e.get("step") == "run"]
-    title = name(projects, d.name) if private_name is None else private_name
-    return {"id": d.name, "name": title, "run_id": run.name,
-            "addedAt": json.loads(meta.read_text())["created"] if meta.is_file() else
-            datetime.fromtimestamp(run.stat().st_mtime, UTC).isoformat(timespec="seconds"),
-            "reading": {"running": holder(run) is not None,
-                        "end": told[-1] if told and told[-1].get("event") == "end" else None}}
-
-
-def cancel(run: Path, expected: str | None = None) -> None:
-    """Revoke this attempt before SIGTERM. A worker about to replace preview.json can finish after the 202."""
-    with locked(run.parent):
-        stamp = attempt(run)
-        pid = holder(run)
-        if pid is None:
-            raise Refused(409, "no process reads this run")
-        if not pid or stamp == "unstarted":
-            raise Refused(409, "the reading is starting; ask again")
-        if expected and expected != stamp:
-            raise Refused(409, "another attempt reads this run")
-        try:
-            # Either reader can publish, even if its first group has not finished yet.
-            (run / f".preview-cancelled-{stamp}").touch()
-            if attempt(run) != stamp or holder(run) != pid:
-                raise Refused(409, "no process reads this run")
-            os.kill(pid, signal.SIGTERM)
-        except ProcessLookupError:
-            raise Refused(409, "no process reads this run") from None
-        except OSError:
-            raise Refused(503, "the cancellation could not be recorded") from None
-        with suppress(OSError):
-            (run / "preview.json").unlink(missing_ok=True)
-            for tmp in run.glob(".preview.json.*.tmp"):
-                tmp.unlink(missing_ok=True)
-
-
-def retry(projects: Path, runs: Path, run: Path, expected: str | None = None) -> None:
-    """Continue a stopped run where it stopped: run.py --run-id asks no step that was answered."""
-    with locked(run.parent):
-        if not run.is_dir():
-            raise Refused(404, f"no run {run.parent.name}/{run.name}")
-        if holder(run) is not None:
-            raise Refused(409, "a process reads this run now")
-        if expected and expected != attempt(run):
-            raise Refused(409, "this attempt was already retried")
-        if (run / "bundle.json").is_file() and (run / "report.json").is_file():
-            raise Refused(409, "this run is finished")
-        if not (projects / run.parent.name / "tender").is_dir():
-            raise Refused(404, f"no tender in {projects / run.parent.name}")
-        start(projects, runs, run.parent.name, run.name)
-
-
-def removal_paths(projects: Path, runs: Path, slug: str) -> tuple[Path, Path, Path]:
-    return runs / f"{GONE}{slug}.json", runs / f"{GONE}{slug}", projects / f"{GONE}{slug}"
-
-
-def remove(projects: Path, store: Store, slug: str, who: str) -> bool:
-    """Delete everything this server keeps of the project slug: projects/<slug>, runs/<slug>, its changes and its pin,
-    and keep one line that who removed it, and when. False when nothing of slug is kept. Raises Refused for a name
-    that is no slug (400), for a project the app did not upload (403) and while a process reads one of its runs (409).
-    A removal already begun is finished whatever its project."""
-    if not SLUG.fullmatch(slug):
-        raise Refused(400, f"no project is named {slug!r}")
-    runs = store.runs
-    note, *moved = removal_paths(projects, runs, slug)
-    with locked(runs):
-        here = [p for p in (runs / slug, projects / slug) if os.path.lexists(p)]
-        if not (here or os.path.lexists(note) or any(os.path.lexists(p) for p in moved) or store.holds(slug)):
-            return False
-        if not os.path.lexists(note) and not uploaded(projects, slug):
-            raise Refused(403, f"{slug} was not uploaded in the app, so it is not removed")
-        with ExitStack() as held:
-            if (runs / slug).is_dir() and not (runs / slug).is_symlink():
-                # Never wait for a reader startup while holding the lock for all project names.
-                held.enter_context(locked(runs / slug, wait=False))
-            for lock in sorted((runs / slug).glob("*/lock")) if (runs / slug).is_dir() else []:
-                f = held.enter_context(lock.open("rb"))
-                try:
-                    # Exclude an exclusive reader, but let holder() take a shared lock. A dead reader's
-                    # leftover pid must not appear to be running while removal holds this file.
-                    fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    raise Refused(409, "the project is being read; cancel the reading first") from None
-            if not note.exists():
-                made = {"who": who, "at": datetime.now(UTC).isoformat(timespec="milliseconds")}
-                part = note.with_suffix(".part")
-                part.write_text(json.dumps(made))
-                part.replace(note)
-            for p, to in zip((runs / slug, projects / slug), moved, strict=True):
-                if os.path.lexists(p):
-                    drop(to)
-                    p.rename(to)
-        made = json.loads(note.read_text())
-        store.forget(slug, made["at"], made["who"])
-        for p in reversed(moved):
-            drop(p)
-        note.unlink()
-    return True
-
-
-def drop(p: Path) -> None:
-    if p.is_symlink() or p.is_file():
-        p.unlink()
-    elif p.exists():
-        shutil.rmtree(p)
-
-
-def finish_removals(projects: Path, store: Store) -> list[str]:
-    left = []
-    for note in sorted(store.runs.glob(f"{GONE}*.json")):
-        slug = note.name[len(GONE):-len(".json")]
-        try:
-            remove(projects, store, slug, json.loads(note.read_text())["who"])
-        except Refused:
-            left.append(slug)
-    return left
 
 
 def result(run: Path) -> tuple[dict, dict]:

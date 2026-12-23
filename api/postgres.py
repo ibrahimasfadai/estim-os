@@ -2,16 +2,13 @@
 import secrets
 from contextlib import contextmanager
 from datetime import date
-from pathlib import Path
 from uuid import UUID
 
 from psycopg import Connection, DataError, errors
-from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from api import reading
 from api.identity import SESSION_TTL, WINDOW, NoAccess, Release, Throttled, digest
-from api.store import COLS, Stale, load, parse, snapshot
 
 
 def person(email: str, account: UUID, session: UUID) -> dict:
@@ -19,8 +16,7 @@ def person(email: str, account: UUID, session: UUID) -> dict:
 
 
 class Database:
-    def __init__(self, url: str, runs: Path, size: int = 8):
-        self.runs = runs
+    def __init__(self, url: str, size: int = 8):
         self.pool = ConnectionPool(url, min_size=1, max_size=size, timeout=5, open=False,
                                    kwargs={"options": "-c search_path=pg_catalog,estim"})
         try:
@@ -83,14 +79,7 @@ class Database:
     def request(self, token: str):
         with self.pool.connection() as db:
             db.execute("SELECT set_config('estim.session', %s, true)", (digest(token),))
-            yield Tenders(db, self.runs)
-
-
-LOG = """SELECT id::text, tender::text, run_id, at, kind, key, value, who, post FROM changes"""
-# The bid status standing on each listed tender t as b.bid, null when none was set (schema.sql, bid_status).
-BID = """LEFT JOIN LATERAL (
-    SELECT jsonb_build_object('status', s.status, 'amount', s.amount, 'day', s.day, 'reason', s.reason, 'note', s.note)
-    FROM bid_status s WHERE s.firm = t.firm AND s.tender = t.id ORDER BY s.seq DESC LIMIT 1) b(bid) ON true"""
+            yield Tenders(db)
 
 
 def bid(body) -> tuple:
@@ -109,13 +98,9 @@ def bid(body) -> tuple:
         raise reading.Refused(400, "amount is whole kronor, day an ISO date, reason and note text") from None
 
 
-def change(row: tuple) -> dict:
-    return dict(zip(COLS, (*row[:3], row[3].isoformat(timespec="milliseconds"), *row[4:]), strict=True))
-
-
 class Tenders:
-    def __init__(self, db: Connection, runs: Path):
-        self.db, self.runs = db, runs
+    def __init__(self, db: Connection):
+        self.db = db
 
     def active(self) -> bool:
         return bool(self.db.execute("SELECT 1 WHERE actor() IS NOT NULL").fetchone())
@@ -151,41 +136,38 @@ class Tenders:
             FROM memberships JOIN firms ON id = firm ORDER BY firm
         """)]
 
-    def require(self, slug: str, method: str) -> bool:
-        """Authorize and select the source of truth in one snapshot, even before a job becomes visible."""
+    def require(self, slug: str, method: str) -> None:
+        """Refuse a tender the caller is not assigned to and a method their role on it does not take. One not marked as
+        managed has no files or reading in this database, and no caller gets it."""
         row = self.db.execute("""
-            SELECT a.role, t.managed FROM assignments a JOIN tenders t ON t.id = a.tender
-            WHERE a.tender::text = %s
+            SELECT a.role FROM assignments a JOIN tenders t ON t.id = a.tender
+            WHERE a.tender::text = %s AND t.managed
         """, (slug,)).fetchone()
         allowed = {"viewer": {"GET"}, "editor": {"GET", "POST"}, "owner": {"GET", "POST", "PUT", "DELETE"}}
         if not row or method not in allowed[row[0]]:
             raise NoAccess
-        if not row[1] and (self.runs / slug).is_symlink():
-            raise NoAccess
-        return row[1]
 
-    def pinned(self, slug: str) -> str | None:
-        row = self.db.execute("SELECT run_id FROM tenders WHERE id::text = %s AND NOT managed", (slug,)).fetchone()
-        if row and row[0] and reading.linked_run(self.runs / slug / row[0]):
-            raise NoAccess
-        return row[0] if row else None
-
-    def listed(self, projects: Path) -> list[dict]:
+    def listed(self) -> list[dict]:
         out = []
-        managed = self.db.execute("""
+        read = self.db.execute("""
             SELECT t.id::text, t.firm::text, coalesce(nullif(btrim(r.bundle->'meta'->>'name'), ''), t.name),
                    a.role, j.id::text, j.submitted, j.state, j.reason, j.running,
                    j.state = 'completed' AND coalesce(r.bundle ? 'qualityReview', false),
                    r.bundle->'meta'->>'client', r.bundle->'meta'->>'place', r.bundle->'meta'->>'deadline', b.bid
             FROM tenders t JOIN assignments a ON a.firm = t.firm AND a.tender = t.id
             JOIN job_status j ON j.tender = t.id
-            LEFT JOIN reading_results r ON r.firm = t.firm AND r.job = j.id """ + BID + """ WHERE t.managed
+            LEFT JOIN reading_results r ON r.firm = t.firm AND r.job = j.id
+            -- The bid status standing on the tender, null when none was set (schema.sql, bid_status).
+            LEFT JOIN LATERAL (
+                SELECT jsonb_build_object('status', s.status, 'amount', s.amount, 'day', s.day, 'reason', s.reason,
+                                          'note', s.note)
+                FROM bid_status s WHERE s.firm = t.firm AND s.tender = t.id ORDER BY s.seq DESC LIMIT 1) b(bid) ON true
         """)
-        for slug, firm, name, role, run, at, state, reason, running, done, client, place, deadline, bid in managed:
+        for slug, firm, name, role, run, at, state, reason, running, done, client, place, deadline, bid in read:
             row = {"id": slug, "firm": firm, "name": name, "role": role, "removable": role == "owner", "run_id": run,
                    "addedAt": at.isoformat(), "bid": bid}
             if done:
-                # A finished reading opens as a finished run does, from its stored result (review.delivered).
+                # A finished reading opens from its stored result (review.delivered).
                 out.append({**row, "managed": True, "client": client or "", "place": place or "",
                             "deadline": deadline or ""})
             else:
@@ -198,24 +180,6 @@ class Tenders:
             JOIN assignments a ON a.firm = u.firm AND a.tender = u.tender AND a.person = u.person
             WHERE u.person = actor() AND u.state = 'open' AND u.expires > now()
         """)]
-        rows = self.db.execute("""
-            SELECT t.id::text, t.firm::text, t.name, t.run_id, a.role,
-                   (SELECT count(*) FROM changes c WHERE c.tender = t.id AND c.run_id = t.run_id), b.bid
-            FROM tenders t JOIN assignments a ON a.firm = t.firm AND a.tender = t.id """ + BID + """
-            WHERE NOT t.managed ORDER BY t.id
-        """)
-        for slug, firm, name, run, role, count, bid in rows:
-            info = {"id": slug, "firm": firm, "name": name, "role": role, "removable": False, "bid": bid}
-            folder = self.runs / slug
-            if folder.is_symlink() or (run and reading.linked_run(folder / run)):
-                continue
-            if run:
-                d = folder / run
-                meta, report = load(d / "bundle.json")["meta"], load(d / "report.json")
-                out.append({**info, "run_id": run, "addedAt": meta["addedAt"], "posts": report["posts"],
-                            "hours": report["hours"], "changes": count})
-            elif pending := reading.pending(folder, projects, private_name=name):
-                out.append({**pending, **info})
         return sorted(out, key=lambda p: p["addedAt"], reverse=True)
 
     def set_bid(self, slug: str, body) -> dict:
@@ -235,26 +199,3 @@ class Tenders:
         if not row:
             raise NoAccess
         return row[0]
-
-    def changes(self, slug: str | None = None, run_id: str | None = None) -> list[dict]:
-        return [change(r) for r in self.db.execute(
-            LOG + " WHERE (%s::text IS NULL OR tender::text = %s) AND (%s::text IS NULL OR run_id = %s) ORDER BY seq",
-            (slug, slug, run_id, run_id))]
-
-    def add(self, slug: str, run: str, body, who: str) -> tuple[dict, bool]:
-        edit = parse(body)
-        key = (slug, edit["id"])
-        query = LOG + " WHERE tender::text = %s AND id = %s"
-        if old := self.db.execute(query, key).fetchone():
-            return change(old), False
-        if edit["run_id"] != run:
-            raise Stale(run)
-        post = snapshot(self.runs, slug, run, edit)
-        created = self.db.execute("""
-            INSERT INTO changes (firm, tender, id, run_id, kind, key, value, author, who, post)
-            SELECT firm, id, %s, %s, %s, %s, %s, actor(), %s, %s FROM tenders WHERE id::text = %s AND run_id = %s
-            ON CONFLICT DO NOTHING
-        """, (edit["id"], run, edit["kind"], edit["key"], Jsonb(edit["value"]), who, Jsonb(post), slug, run))
-        if row := self.db.execute(query, key).fetchone():
-            return change(row), created.rowcount == 1
-        raise NoAccess

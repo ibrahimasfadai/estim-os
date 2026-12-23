@@ -2,7 +2,7 @@
 import { test } from '@playwright/test'
 import { EMAIL, expect, google, logIn, picture, READ } from './product'
 
-test('a wrong password, a silent log-in service and a used invitation each say so, and the right password logs in', async ({ page }) => {
+test('a wrong password, a blocked account, too many tries, a silent log-in service and a used invitation each say so, and the right password logs in', async ({ page }) => {
   const note = page.getByTestId('sign-note')
   await page.goto('/logga-in#invitation=anvand')
   await logIn(page)
@@ -11,13 +11,23 @@ test('a wrong password, a silent log-in service and a used invitation each say s
   await logIn(page, EMAIL, 'fel-losenord')
   await expect(note).toHaveText('Fel e-post eller lösenord.')
   await picture(page, 'login-refused')
-  await google({ outage: true })
-  try {
-    await logIn(page)
-    await expect(note).toHaveText('Det gick inte att logga in. Försök igen.')
-  } finally {
-    await google({ outage: false })
+  for (const [said, undone, line] of [
+    [{ outage: true }, { outage: false }, 'Det gick inte att logga in. Försök igen.'],
+    [{ block: EMAIL }, { unblock: EMAIL }, 'Kontot saknar åtkomst.'],
+    [{ refuse: 'TOO_MANY_ATTEMPTS_TRY_LATER' }, { refuse: null }, 'För många försök. Vänta 15 minuter.'],
+  ] as const) {
+    await google(said)
+    try {
+      await logIn(page)
+      await expect(note).toHaveText(line)
+    } finally {
+      await google(undone)
+    }
   }
+  // the email that sets a password goes out three times, and then waits as well
+  await page.getByRole('button', { name: 'Välj lösenord' }).click()
+  for (let n = 0; n < 3; n++) await page.getByRole('button', { name: 'Skicka igen' }).click()
+  await expect(note).toHaveText('För många försök. Vänta 15 minuter.')
   await logIn(page)
   await expect(page.getByTestId('me')).toHaveText(EMAIL)
 })

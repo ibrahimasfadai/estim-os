@@ -4,7 +4,7 @@
 import { test } from '@playwright/test'
 import ExcelJS from 'exceljs'
 import { readFileSync } from 'node:fs'
-import { download, drawn, expect, logIn, picture, send, TENDER } from './product'
+import { download, drawn, expect, logIn, picture, send, TENDER, type } from './product'
 
 test('an estimator logs in, uploads a tender, waits, opens the estimate, sees a source and downloads the calculation', async ({ page }) => {
   await page.goto('/logga-in')
@@ -41,6 +41,14 @@ test('an estimator logs in, uploads a tender, waits, opens the estimate, sees a 
   await missing.press('Enter')
   await expect(missing).toHaveCount(0)
 
+  // A quantity typed right before the download is in the file: its save goes on only once "Ladda ner" waits for it.
+  await page.getByTestId('ptab-moment').click()
+  await page.getByTestId('post-1.1').click()
+  await page.route('**/review/correct', async (r) => {
+    await expect(page.getByTestId('export-xlsx')).toBeDisabled()
+    await r.continue()
+  })
+  await type(page, '1.1', '14')
   await page.getByTestId('export-btn').click()
   const file = await download(page, 'export-xlsx')
   expect(file.suggestedFilename()).toBe(`${TENDER}.xlsx`)
@@ -52,5 +60,5 @@ test('an estimator logs in, uploads a tender, waits, opens the estimate, sees a 
   const book = new ExcelJS.Workbook()
   await book.xlsx.readFile(await file.path())
   const total = book.getWorksheet('Kalkyl')!.lastRow!
-  expect([total.getCell(1).value, total.getCell(6).value]).toEqual(['Totalt', 31.5]) // 27.5 h read, and 2 × 2 h filled in
+  expect([total.getCell(1).value, total.getCell(6).value]).toEqual(['Totalt', 32.5]) // 27.5 h read, 2 × 2 h filled in and 2 × 0.5 h added
 })

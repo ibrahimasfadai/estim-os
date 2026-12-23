@@ -1,6 +1,18 @@
 // From a number to the page it comes from: the Källpanel, Underlag, Leveranskrav and Sök.
-import { type Page } from '@playwright/test'
+import { type Locator, type Page } from '@playwright/test'
 import { drawn, expect, open, picture, READ, test } from './product'
+
+/** The page's picture has the quoted words in the marked box, out to its right end. Another page's words end elsewhere. */
+async function words(view: Locator) {
+  await drawn(view)
+  expect(await view.locator('[data-focus="true"]').first().evaluate((box: HTMLElement) => {
+    const sheet = box.parentElement!, img = sheet.querySelector('img')!, scale = img.naturalWidth / sheet.clientWidth
+    const c = new OffscreenCanvas(img.naturalWidth, img.naturalHeight).getContext('2d')!
+    c.drawImage(img, 0, 0)
+    const [x, y, w, h] = [box.offsetLeft + box.offsetWidth * 0.8, box.offsetTop, box.offsetWidth * 0.2, box.offsetHeight].map((n) => n * scale)
+    return c.getImageData(x, y, w, h).data.some((shade) => shade < 128)
+  }), 'the quoted words in the marked box').toBe(true)
+}
 
 /** The marked box is in sight and lies on the quoted line: how far down the page the line starts, in percent. */
 async function marked(page: Page, sheet: string, line: number) {
@@ -11,7 +23,7 @@ async function marked(page: Page, sheet: string, line: number) {
     return s && f && Math.abs((f.y - s.y) / s.height * 100 - line) < 1
   }, sheet).toBe(true)
   await expect(panel.getByTestId('source-page').locator('[data-focus="true"]').first()).toBeInViewport({ ratio: 1 })
-  await drawn(panel.getByTestId('source-page'))
+  await words(panel.getByTestId('source-page'))
 }
 
 test('a post\'s source is the page it is quoted from with the words marked, in a text, in a list and on a scan', async ({ page }) => {
@@ -20,6 +32,8 @@ test('a post\'s source is the page it is quoted from with the words marked, in a
   await open(page, `${READ}/moment?sel=p:1.1`)
   await marked(page, 'Beskrivning, sida 1', 14.3)
   await expect(note).toHaveCount(0)
+  await page.goto(`${READ}/moment?sel=p:1.3`)
+  await marked(page, 'Beskrivning, sida 2', 14.3)
   await page.goto(`${READ}/moment?sel=p:1.2`)
   await marked(page, 'Elmängder, sida 1', 10)
   await picture(page, 'source-list')
@@ -82,6 +96,7 @@ test('Leveranskrav says which posts hold a requirement and why another has none,
   await own.getByRole('button', { name: 'Beskr s. 2' }).click()
   await expect(page).toHaveURL(/\/underlag\?doc=D1&page=2/)
   await expect(page.getByTestId('ul-view').locator('[data-focus="true"]')).toBeInViewport()
+  await words(page.getByTestId('ul-view'))
   await page.getByRole('button', { name: /^Tillbaka till Leveranskrav/ }).click()
   await expect(page.getByTestId('krav-flt-all')).toHaveAttribute('aria-pressed', 'true')
 })

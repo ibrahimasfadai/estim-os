@@ -228,7 +228,7 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
           </span>
         </>}
         {p.pctOf && <><span style={{ color: 'var(--ink-2)' }}>Räknas på</span><span style={{ lineHeight: 1.5 }}>{p.pctOf.label}</span></>}
-        {p.outside && <><span style={{ color: 'var(--ink-2)' }}>Totalen</span><span style={{ lineHeight: 1.5 }}>{p.option ? `Option ${p.option} · ` : ''}utanför kalkylen</span></>}
+        {p.outside && <><span style={{ color: 'var(--ink-2)' }}>Totalen</span><span style={{ lineHeight: 1.5 }}>{p.option ? `Option ${p.option} · ` : ''}räknas inte in</span></>}
       </div>}
       <Quantity p={p} />
       {!pct && p.lvl !== 'EXT' && !(t > 0) && (

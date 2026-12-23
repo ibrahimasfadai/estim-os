@@ -18,6 +18,7 @@ from test_membership import firm, member
 from test_rerun import pdf
 from test_workers import SHARED, a4_pdf
 
+from api import reading
 from pipeline import drawings
 from pipeline.intake import LABEL
 
@@ -158,3 +159,23 @@ def test_a_finished_reading_has_the_count_beside_its_posts_and_opens_the_sheet(o
     assert [p["q"] for p in result["posts"]] == [1, 2]
     assert result["docs"][2]["pages"][2]["duplicateOf"] == {"d": "D3", "p": 2}
     assert [user("GET", f"/b/{url.split('/')[3]}/pages/D3-{p}.webp")[0] for p in (1, 2)] == [200, 404]
+
+
+def test_a_page_without_a_quote_does_not_go_out_while_the_tender_is_being_read(tmp_path):
+    """Only a finished reading has counted sheets. The list shown during the reading opens quoted pages alone."""
+    run = tmp_path / "slug" / "run"
+    (run / "b/pages").mkdir(parents=True)
+    (run / "b/pages/D1-1.webp").write_bytes(b"page")
+    (run / "lock").touch()
+    ref = {"d": "D1", "name": "1.pdf", "p": 1, "line": 1, "endLine": 1, "q": "14 uttag", "boxes": [[0, 0, 100, 100]],
+           "ar": 1.4, "ocr": False}
+    shown = {"slug": "slug", "run_id": "run", "attempt": reading.attempt(run), "version": "1", "processed": 1,
+             "total": 1, "docs": [{"id": "D1", "name": "1.pdf", "printed": True}], "group": 1}
+
+    def pages(ref):
+        (run / "preview.json").write_text(json.dumps(shown | {"rows": [{"text": "Montera", "refs": [ref]}]}))
+        return reading.checkpoint(run, set())[2]
+
+    assert pages(ref) == {"D1-1.webp": b"page"}
+    with pytest.raises(ValueError, match="invalid preview"):
+        pages(ref | {"q": "", "line": 0, "endLine": 0})

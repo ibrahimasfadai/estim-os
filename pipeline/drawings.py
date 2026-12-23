@@ -28,8 +28,9 @@ def table(bundle: dict, data: dict, index: dict, overlap: dict, lines: dict, sco
     The rows are marked R, and the app's button takes their number, when the reading's own list of the post's things
     bears it out: its pieces are within AGREE of what the drawings print for the same labels, and at most MOST times the
     post's number, for a bathroom with three lamps is counted in bathrooms. They are marked A otherwise. They are also
-    marked A where only the post's name gives the labels, and where the post's number already is what the drawings print
-    for its list: a label that only the text names can be there to say that the lamp is not in the post.
+    marked A where only the post's name gives the labels, and where a quote names several and the post's text none of
+    them: one can be there to compare with. So they are where the post's number already is what the drawings print for
+    its list: a label that only the text names can be there to say that the lamp is not in the post.
 
     A sheet that the plan gave the post's section and whose print is no text gives a row without a label or a ring."""
     pages = {(f["id"], p["p"]): p for f in data["files"] for p in f["pages"] if not p.get("duplicate_of")}
@@ -66,15 +67,19 @@ def table(bundle: dict, data: dict, index: dict, overlap: dict, lines: dict, sco
                 give(nr, own, row)
             else:
                 uncoded.append((row, nr))
-    coded = set(holders)
+    coded, unsure = set(holders), set()
     for row, nr in uncoded:
-        labels = told(*(ref.get("q") for ref in row["refs"]))
+        quotes = [told(ref.get("q")) for ref in row["refs"]]
+        labels = set().union(*quotes)
         if len(row["posts"]) > 1 or labels & said[nr]:
             labels &= said[nr]
+        elif any(len(quote) > 1 for quote in quotes):
+            unsure.add(nr)
         give(nr, labels - coded, row)
     titled = {nr: told(posts[nr]["name"]) - holders.keys()
               for row, nr in uncoded if row["unit"] == "st" and nr not in listed}
     for nr, labels in titled.items():
+        unsure.add(nr)
         give(nr, labels, posts[nr])
     rows = []
     for nr, post in posts.items():
@@ -92,7 +97,7 @@ def table(bundle: dict, data: dict, index: dict, overlap: dict, lines: dict, sco
         if sum(n.values()) < post["q"]:
             continue
         pieces, drawn = sum(q for _, q in listed[nr]), sum(n[v] for v in bought)
-        agree = (nr not in titled and abs(drawn - pieces) <= AGREE * pieces and pieces <= MOST * post["q"]
+        agree = (nr not in unsure and abs(drawn - pieces) <= AGREE * pieces and pieces <= MOST * post["q"]
                  and (drawn != post["q"] or drawn == sum(n.values())))
         rows += [{"cells": {"what": v, "n": n[v]}, "lvl": "R" if agree else "A", "posts": [nr],
                   "refs": [{"d": d, "p": p, "r": [ring(box, pages[d, p]) for box in boxes]}
@@ -108,12 +113,17 @@ def table(bundle: dict, data: dict, index: dict, overlap: dict, lines: dict, sco
 
 def named(word: str, means: dict[str, set[str]]) -> set[str]:
     """The printed labels of a word: its own, or those of A2p, A2v and A2s for "A2p/v/s" as a lamp list writes them. For
-    "A2p/A3p" none when one of the two is not printed."""
+    two lamps, "A2p/A3p" or "A2/3", none when one of them is not printed."""
     if word in means:
         return means[word]
     head, *rest = word.split("/")
-    kinds = (head, *(head[:-len(w)] + w for w in rest if len(w) <= 2))
-    parts = [set().union(*(means.get(w, set()) for w in kinds)), *(means.get(w, set()) for w in rest if len(w) > 2)]
+    parts = [means.get(head, set())]
+    for w in rest:
+        labels = means.get(w if len(w) > 2 else head[:-len(w)] + w, set())
+        if w.isalpha() and len(w) <= 2:     # a kind of the same lamp, which need not be drawn
+            parts[0] = parts[0] | labels
+        else:
+            parts.append(labels)
     return set().union(*parts) if all(parts) else set()
 
 

@@ -444,6 +444,9 @@ class Bucket(Site):
             if key in self.objects:
                 return 412, b"exists"
             self.objects[key] = 100 + len(self.objects), body or b""
+        elif method == "DELETE":
+            gone = self.objects.pop((bucket, urllib.parse.unquote(path[1:])), None)
+            return (204, b"") if gone else (404, b"absent")
         else:
             assert method == "GET"
             key = bucket, urllib.parse.unquote(path[1:])

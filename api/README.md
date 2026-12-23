@@ -55,7 +55,7 @@ outbox stays in tab memory. Closing the tab loses unsaved changes. Other tabs cl
 check membership on focus and every 15 seconds. The API checks access on each request.
 
 Cloud Run requires `--public`, `K_SERVICE` and `DATABASE_URL` to listen on `0.0.0.0`.
-Private transfers never launch the local reader. Deletion of a managed reading remains closed.
+Private transfers never launch the local reader.
 
 ### Private uploads
 
@@ -86,11 +86,16 @@ The last part can be shorter. The API accepts up to 4 GiB per tender and 1 MiB o
 | `POST /api/projects/<tender>/runs/<run_id>/cancel` | The submitting owner can stop pending, queued or active work. A completed result stays final. |
 | `POST /api/projects/<tender>/runs/<run_id>/retry` | The submitting owner puts a `resumable` reading back in the queue. Any other gets 409 and stays as it was. |
 | `GET /api/projects/<tender>/files` | Returns one sealed part to an assigned user. Requires both part headers. |
+| `DELETE /api/projects/<tender>` | The owner deletes the tender, sent or not. Returns 204 when no row and no original is left, 409 while it is checked or read, and 503 when the bucket did not delete every original: the tender stays listed and the next request finishes it. |
 
 The read-only `estim.manifests` view has one row per sealed file. It records the firm, tender, creator,
 bucket suffix, version, path, size, file SHA-256, part digests and generations. Each object key is
 `originals/<tender>/<version>/<part>`. The API reads only the recorded generation.
 The worker seals the upload and queues its one reading in the same transaction.
+
+A deleted tender leaves one row, its firm, ID and time in `recovery_exclusions`, so that no restore brings it back.
+Its originals can be restored from the bucket's soft delete for 7 days, and database backups hold its rows until
+they expire ([stores.tf](../deploy/managed/infra/stores.tf)).
 
 ### Managed jobs
 

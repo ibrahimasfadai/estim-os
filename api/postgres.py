@@ -182,7 +182,7 @@ class Tenders:
             LEFT JOIN reading_results r ON r.firm = t.firm AND r.job = j.id """ + BID + """ WHERE t.managed
         """)
         for slug, firm, name, role, run, at, state, reason, running, done, client, place, deadline, bid in managed:
-            row = {"id": slug, "firm": firm, "name": name, "role": role, "removable": False, "run_id": run,
+            row = {"id": slug, "firm": firm, "name": name, "role": role, "removable": role == "owner", "run_id": run,
                    "addedAt": at.isoformat(), "bid": bid}
             if done:
                 # A finished reading opens as a finished run does, from its stored result (review.delivered).
@@ -190,7 +190,7 @@ class Tenders:
                             "deadline": deadline or ""})
             else:
                 out.append({**row, "reading": {"job": state, "reason": reason, "running": running, "end": None}})
-        out += [{"id": slug, "firm": firm, "name": name, "role": role, "removable": False, "run_id": None,
+        out += [{"id": slug, "firm": firm, "name": name, "role": role, "removable": role == "owner", "run_id": None,
                  "addedAt": at.isoformat(), "upload": "open"}
                 for slug, firm, name, role, at in self.db.execute("""
             SELECT t.id::text, t.firm::text, t.name, a.role, u.expires - interval '24 hours'

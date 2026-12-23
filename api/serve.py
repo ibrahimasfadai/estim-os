@@ -553,9 +553,11 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(201 if created else 200, change)
 
     def remove(self, slug: str):
-        # The local file removal journal cannot commit with a PostgreSQL transaction.
-        if not isinstance(self.store, Store):
-            raise NoAccess
+        if isinstance(self.store, Tenders):
+            if not self.submission:
+                raise NoAccess
+            uploads.remove(self.store.db, Objects(self.server.sessions.google), slug)
+            return self.send(204, b"")
         try:
             if not reading.remove(self.server.projects, self.store, slug, self.who["email"]):
                 return self.reply(404, {"error": f"no project {slug}"})

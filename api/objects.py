@@ -61,11 +61,12 @@ class Objects:
             self.token, self.until = response["access_token"], now + float(response.get("expires_in", 0))
         return self.token
 
-    def request(self, url: str, limit: int, data: bytes | None = None) -> bytes | None:
+    def request(self, url: str, limit: int, data: bytes | None = None, method: str | None = None) -> bytes | None:
         for _ in range(2):
             try:
                 req = urllib.request.Request(url, data, {"Content-Type": "application/octet-stream",
-                                                         "Authorization": f"Bearer {self._access_token()}"})
+                                                         "Authorization": f"Bearer {self._access_token()}"},
+                                             method=method)
                 with urllib.request.urlopen(req, timeout=15) as result:
                     return result.read(limit + 1)
             except urllib.error.HTTPError as error:
@@ -102,6 +103,10 @@ class Objects:
         url = f"{ORIGIN}/upload/storage/v1/b/{self.bucket(part)}/o"
         url += f"?uploadType=media&ifGenerationMatch=0&name={quote(part.name, safe='')}"
         return self.generation(part, self.request(url, 65536, data) or b"")
+
+    def delete(self, part: Part) -> None:
+        """Whatever its generation. A part that is not there, never stored or deleted before, is deleted."""
+        self.request(self.url(part), 0, method="DELETE")
 
     def recover(self, part: Part) -> int | None:
         metadata = self.request(self.url(part), 65536)

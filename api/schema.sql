@@ -153,6 +153,8 @@ BEGIN
     IF TG_OP = 'UPDATE' AND NEW IS NOT DISTINCT FROM OLD THEN RETURN OLD; END IF;
     IF TG_TABLE_NAME = 'memberships' THEN
         DELETE FROM operator_grants WHERE approved_by = OLD.person AND firm = OLD.firm;
+    ELSIF EXISTS (SELECT FROM recovery_exclusions WHERE tender = OLD.tender) THEN
+        RETURN OLD;    -- the tender itself is deleted, which signs nobody out
     END IF;
     DELETE FROM logins WHERE person = OLD.person;
     DELETE FROM invitations WHERE person = OLD.person AND firm = OLD.firm;
@@ -609,6 +611,44 @@ BEGIN
             failure->>'step', coalesce((extra->>(failure->>'step'))::int, 0) + 1) ELSE extra END
         WHERE id = item.id;
     RETURN true;
+END $$;
+
+-- Delete a tender for its owner, unless it is being read, and give the place of each original in the firm's bucket. The
+-- caller deletes those objects and only then commits, so a listed tender may lack files but no file outlives its tender.
+-- recovery_exclusions keeps the firm, the ID and the time, so that no restore brings the tender back.
+CREATE FUNCTION delete_tender(target uuid) RETURNS TABLE (suffix text, version uuid, parts integer)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, estim, pg_temp AS $$
+DECLARE company uuid; run uuid;
+BEGIN
+    -- An upload holds this lock shared while it stores a part (api/uploads.py, transfer).
+    PERFORM pg_advisory_xact_lock(hashtextextended(target::text, 2));
+    SELECT a.firm INTO company FROM memberships m JOIN assignments a USING (firm, person) JOIN logins l USING (person)
+        WHERE a.tender = target AND a.role = 'owner' AND l.digest = current_setting('estim.session', true)
+        AND l.expires > clock_timestamp() FOR SHARE OF m,l FOR UPDATE OF a;
+    IF NOT FOUND THEN RAISE insufficient_privilege; END IF;
+    PERFORM FROM uploads WHERE tender = target FOR UPDATE;
+    SELECT id INTO run FROM jobs WHERE tender = target FOR UPDATE;
+    IF EXISTS (SELECT FROM job_status WHERE tender = target AND state NOT IN ('completed','stopped'))
+        THEN RAISE object_in_use; END IF;
+    RETURN QUERY SELECT u.suffix, v.id, cardinality(v.digests) FROM uploads u JOIN file_versions v USING (firm, tender)
+        WHERE u.tender = target;
+    INSERT INTO recovery_exclusions (firm, tender) VALUES (company, target) ON CONFLICT DO NOTHING;
+    DELETE FROM part_grants WHERE (firm, job) = (company, run);
+    DELETE FROM call_grants WHERE (firm, job) = (company, run);
+    DELETE FROM review_events WHERE (firm, job) = (company, run);
+    DELETE FROM reading_results WHERE (firm, job) = (company, run);
+    DELETE FROM provider_steps WHERE (firm, job) = (company, run);
+    DELETE FROM reading_cuts WHERE (firm, job) = (company, run);
+    DELETE FROM reading_pages WHERE (firm, job) = (company, run);
+    DELETE FROM job_attempts WHERE (firm, job) = (company, run);
+    DELETE FROM jobs WHERE (firm, tender) = (company, target);
+    DELETE FROM file_versions WHERE (firm, tender) = (company, target);
+    DELETE FROM uploads WHERE (firm, tender) = (company, target);
+    DELETE FROM changes WHERE (firm, tender) = (company, target);
+    DELETE FROM bid_status WHERE (firm, tender) = (company, target);
+    DELETE FROM operator_audit WHERE (firm, tender) = (company, target);
+    DELETE FROM assignments WHERE (firm, tender) = (company, target);
+    DELETE FROM tenders WHERE (firm, id) = (company, target);
 END $$;
 
 -- Reassignment must never resurrect the old owner's submission, even after sealing.
@@ -1175,8 +1215,8 @@ END $$;
 
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA estim FROM PUBLIC;
 GRANT USAGE ON SCHEMA estim TO estim_app;
-GRANT EXECUTE ON FUNCTION open_upload, record_upload, submit_job, cancel_job, resumable, resume_job, operator_report
-    TO estim_app;
+GRANT EXECUTE ON FUNCTION open_upload, record_upload, submit_job, cancel_job, resumable, resume_job, delete_tender,
+    operator_report TO estim_app;
 GRANT SELECT (firm, tender, id, submitted, state, lease_until, reason, verified_bytes, verified_files, steps, step,
               attempt, dispatching, files, preview, failure, draft,
               sealed, requeued, progress, first_source, finished, refusal) ON jobs TO estim_app;

@@ -19,6 +19,7 @@ Freeze writers and dispatch first. Use an independently verified, current socket
 with `READ COMMITTED` isolation. An older snapshot could miss a deletion even after locking the tables.
 In the **current** independent authority copy, record every deleted tender or original in
 `estim.recovery_exclusions(firm,tender,version)` before purge. Version can be null for whole tenders.
+A tender deleted in the app is recorded in the same transaction.
 One deleted file excludes the entire tender including derived pages, results and job data. Retain the
 deletion record beyond every affected backup. This table gates recovery only. It does not erase live data.
 Format 2 binds tender, firm and version IDs from the live rows, submitted inputs and deletion records.

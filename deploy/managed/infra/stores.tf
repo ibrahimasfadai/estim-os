@@ -123,7 +123,7 @@ resource "google_artifact_registry_repository" "images" {
   depends_on = [google_project_service.api]
 }
 
-# The API creates and reads parts. The broker reads them by generation. No listing or deletion.
+# The API creates and reads parts. The broker reads them by generation. Neither can list them.
 locals {
   original_access = [
     { runtime = "app", role = "objectCreator" },
@@ -146,5 +146,27 @@ resource "google_storage_bucket_iam_member" "originals" {
   condition {
     title      = "original_parts"
     expression = "resource.name.startsWith('projects/_/buckets/${each.value.bucket}/objects/originals/')"
+  }
+}
+
+# The API deletes the parts of a tender its owner deletes. No predefined role holds this right alone. With it Google
+# also lets the API replace a part. The API never does, because it writes only where no object is (ifGenerationMatch=0).
+resource "google_project_iam_custom_role" "delete_originals" {
+  count       = local.enabled ? 1 : 0
+  project     = local.project
+  role_id     = "estimDeleteOriginals"
+  title       = "Delete the originals of a tender"
+  permissions = ["storage.objects.delete"]
+  depends_on  = [google_project_service.api]
+}
+
+resource "google_storage_bucket_iam_member" "delete_originals" {
+  for_each = local.enabled ? var.firms : toset([])
+  bucket   = google_storage_bucket.files["firm-${each.key}"].name
+  role     = google_project_iam_custom_role.delete_originals[0].name
+  member   = google_service_account.runtime["app"].member
+  condition {
+    title      = "original_parts"
+    expression = "resource.name.startsWith('projects/_/buckets/${google_storage_bucket.files["firm-${each.key}"].name}/objects/originals/')"
   }
 }

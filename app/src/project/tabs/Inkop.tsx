@@ -4,8 +4,7 @@
 import type { Product, Ref } from '../../types/bundle'
 import { chipNames, distinct, refKey, refLabel } from '../../lib/refs'
 import { plural } from '../../lib/format'
-import { noSourceText, optionOnly, origin } from '../../lib/truth'
-import { StatusGlyph } from '../../ui/StatusGlyph'
+import { noSourceText, optionOnly } from '../../lib/truth'
 import { useProject } from '../context'
 import { CardHead, MAIN, RefLink, SEL_BG, rowKeys } from './parts/an-ui'
 import { fmtQ, useGoTab } from './parts/ov-shared'
@@ -34,16 +33,16 @@ function Row({ p }: { p: Product }) {
       </span>
       <span style={{ textAlign: 'right' }}>
         <span className="num" data-testid="inkop-q" style={{ display: 'block', color: 'var(--ink)' }}>{missing ? '–' : fmtQ(p.q!)}</span>
-        {(missing || p.lvl === 'A') && <span style={{ display: 'block', ...QUIET, marginTop: 2 }}>{missing ? 'Mängd saknas' : origin('A')?.label ?? 'Inte i underlaget'}</span>}
+        {missing && <span style={{ display: 'block', ...QUIET, marginTop: 2 }}>Mängd saknas</span>}
       </span>
       <span style={{ color: 'var(--ink-2)' }}>{p.unit}</span>
       <span style={{ minWidth: 0 }}>
-        {p.maker ? <>
+        {p.maker && <>
           <span style={{ display: 'block', color: 'var(--ink)', lineHeight: 1.4 }}>{p.maker}</span>
           <span data-testid="inkop-src" style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 6px' }}>
             {none ? <span style={QUIET}>{none}</span> : distinct(p.refs).map((r) => <RefLink key={refKey(r)} r={r} label={names.get(refKey(r))} stop onClick={() => open(r)} />)}
           </span>
-        </> : <span style={{ display: 'flex', alignItems: 'center', gap: 7, ...QUIET }}><StatusGlyph kind="half" />Fabrikat anges inte</span>}
+        </>}
       </span>
     </div>
   )

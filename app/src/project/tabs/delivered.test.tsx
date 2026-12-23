@@ -230,7 +230,7 @@ describe('a finished private reading', () => {
     const b = stored('brf-lonnen')
     const row = rowsOf(show(Inkop, b, answer(b, {}, 0)), 'inkop-P')
     expect(row['1']).toContain('Beskr. s. 1')
-    expect(row['3']).toContain('Fabrikat anges inte')
+    expect(row['3']).not.toContain('Fabrikat anges inte')
     expect(row['3']).not.toContain('Beskr. s. 1')
     expect(row['4']).not.toContain('Ingen källa kopplad')
   })

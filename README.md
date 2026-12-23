@@ -10,7 +10,7 @@ app and keeps the estimator's changes. The app shows the result and every source
 | --- | --- |
 | `pipeline/` | reads a tender and writes a run folder: the answer-key guard, intake, read, check, `run.py`, the vendored DOCX renderer. See `pipeline/README.md`. |
 | `api/` | the server behind the app, on PostgreSQL: log in, a tender's upload, its reading's job, the estimator's corrections and the files to download. `serve.py` has every route. Also the database side of the worker and of recovery. See `api/README.md`. |
-| `ai_gateway/` | the service every model request goes through: it counts each one against a day's and a month's limit, and keeps the tender's files for 7 days so a request names them. See `ai_gateway/README.md`. |
+| `ai_gateway/` | the service every model request goes through: it counts each one against a day's limit, a month's and a total. See `ai_gateway/README.md`. |
 | `app/` | the web app (Vite, React, Bun). `app/src/types/bundle.ts` is the result format. See `app/README.md`. |
 | `eval/` | `scorecard.py`, `label.py`, `typecheck.py`: how good the stored readings of the test tenders are, see Evaluate |
 | `tests/` | the Python tests, and in `tests/tender` the invented tender `./dev` reads |

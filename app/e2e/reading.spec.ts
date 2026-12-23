@@ -15,6 +15,13 @@ test('a tender dropped on Start is read while the estimator does something else,
   await page.reload()
   await expect(card.getByTestId('reading-heading')).toHaveText('Bygger kalkylen')
   await picture(page, 'reading')
+  // the connection is gone for a moment, as when a deploy replaces the server
+  await page.route('**/api/**', (r) => r.abort())
+  await expect(card).toContainText('Kontakten bröts.')
+  await expect(card.getByTestId('reading-heading')).toHaveText('Bygger kalkylen')
+  await page.unroute('**/api/**')
+  await expect(card).toContainText('Beskrivning.pdf2 sidor lästa')
+  await expect(card).not.toContainText('Kontakten bröts.')
 
   const row = page.getByTestId(/^list-row-/).first()
   await page.goto('/projekt')

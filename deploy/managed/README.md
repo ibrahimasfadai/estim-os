@@ -16,7 +16,8 @@ consumer handles [three synthetic jobs](job_check.py) on bounded scratch. Two ex
 third reaches the closed gateway. The check rejects any provider request, charge record or lingering lease.
 Terraform checks formatting and validates the configuration.
 
-The existing Python test step also runs the [membership](../../tests/test_membership.py) and
+The existing Python test step also runs the [log-in](../../tests/test_login.py),
+[load balancer](../../tests/test_proxy.py), [membership](../../tests/test_membership.py) and
 [managed service](../../tests/test_managed_service.py) tests with local PostgreSQL. It checks `initdb` and
 `pg_ctl` in the directory reported by `pg_config --bindir`. No shared database or Google credentials are needed.
 

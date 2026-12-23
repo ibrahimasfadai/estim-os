@@ -206,6 +206,15 @@ def test_two_that_find_the_same_old_hold_count_it_once(cloud, monkeypatch):
     assert g.experiment()[0] == 200 and counts(g) == [(units(WORST), units(WORST))] * 3
 
 
+def test_an_old_hold_that_is_not_the_gateways_own_stops_every_request(cloud):
+    g = gateway()
+    put(g, "holds/x", {"at": "2026-12-01T00:00:00+00:00", "usd": 1.0, "day": DAY, "month": MONTH,
+                       "experiment": "another"})
+    with pytest.raises(serve.StoreError):
+        ask(g)
+    assert not cloud.asked and len(stored(cloud, "holds")) == 1
+
+
 def test_an_attempt_that_lost_its_lease_gets_its_hold_back_and_sends_nothing(cloud):
     class Lost(Step):
         def reserve(self, model, hold):

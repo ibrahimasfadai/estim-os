@@ -783,6 +783,8 @@ class Gateway:
         holds it any more, and its request may have reached Vertex AI."""
         start = (now - timedelta(seconds=LAPSE)).astimezone(UTC).isoformat(timespec="seconds")
         for name, hold in self.store.holds(start):
+            if hold.get("experiment") != MANAGED:
+                raise StoreError("Foreign budget hold")
             line = {k: v for k, v in hold.items() if k not in ("day", "month", "day_floor", "month_floor")}
             self.settle(name, hold, line | {"status": 0, "lapsed": True})
 

@@ -221,7 +221,7 @@ class Calls:
     locks: dict[str, threading.Lock] = field(default_factory=dict)
     saved: set[str] = field(default_factory=set)
     held: set[str] = field(default_factory=set)    # pages of groups that an earlier release stored
-    asked: set[str] = field(default_factory=set)    # steps that had no stored answer
+    asked: set[str] = field(default_factory=set)    # steps that had no stored answer, a half by its group
 
     refusal: str | None = None
 
@@ -397,7 +397,7 @@ class Calls:
                     self.pause(int(delay))
                 raise reading.Refused(status if status != 200 else 409, "model step stopped")
 
-        self.asked.add(step.partition(":")[0])
+        self.asked.add("-".join(step.partition(":")[0].split("-")[:2]))
         return send
 
 

@@ -1208,19 +1208,32 @@ def test_a_reading_begun_before_a_group_lost_its_requirements_and_counts_goes_on
     assert status(user, url + "/review")["posts"] and len(cloud.asked) == paid + 1
 
 
-def test_a_group_the_reader_asked_for_stops_the_reading_when_postgresql_refuses_it(submitted, owner, environment):
-    """Only a group an earlier release stored, whose answers are all stored too, may differ from the stored progress."""
+@pytest.mark.parametrize("halves", [False, True])
+def test_a_group_the_reader_asked_for_stops_the_reading_when_postgresql_refuses_it(submitted, owner, environment,
+                                                                                     halves):
+    """Only a group an earlier release stored, whose answers are all stored too, may differ from the stored progress.
+    Of a group read in halves, the attempt before may have stored the whole's answer, which was cut at its limit."""
     company, _, user, url, _ = submitted
     cloud, env = environment
     authorize(owner, company)
+
+    def cut(body):
+        whole = "--- D1 " in (text := json.dumps(body["contents"])) and "--- D2 " in text
+        code, out = (answer if whole else rejected("list-1"))(body)
+        out["candidates"][0]["finishReason"] = "MAX_TOKENS" if whole else "STOP"
+        return code, out
 
     def other(body):
         if model_step(body) == "list-1":
             owner.execute("UPDATE jobs SET preview = '{\"total\": 99}'")
         return answer(body)
 
-    cloud.model = other
     once(env)
+    if halves:
+        cloud.model = cut
+        once(env)
+        assert status(user, url)["failure"]["step"] == "list-1-a" and user("POST", url + "/retry")[0] == 202
+    cloud.model = other
     once(env)
     assert status(user, url)["failure"] == {"reason": "record"}
 

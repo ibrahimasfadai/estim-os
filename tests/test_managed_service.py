@@ -547,6 +547,23 @@ def test_what_the_worker_takes_from_a_readers_log_is_whole_lines_and_never_why_a
 
 
 
+def test_what_the_worker_takes_of_a_group_is_its_progress_and_the_pages_it_cites(tmp_path):
+    (tmp_path / "b/pages").mkdir(parents=True)
+    for name in ("D1-1", "D1-2", "D1-3"):
+        (tmp_path / f"b/pages/{name}.webp").write_bytes(name.encode())
+    told = {"group": 1, "processed": 3, "total": 4, "read": {"1.pdf": 3},
+            "docs": [{"id": "D1", "name": "1", "printed": False}]}
+
+    def taken(**more):
+        (tmp_path / "preview.json").write_text(json.dumps(told | {"pages": [["D1", 1], ["D1", 2]]} | more))
+        return reading.checkpoint(tmp_path, {"D1-1.webp"})
+
+    assert taken() == (None, told, {"D1-2.webp": b"D1-2"})
+    for wrong in ({"rows": [NOTE]}, {"pages": [["D2", 1]]}, {"processed": 5}):
+        with pytest.raises(ValueError, match="invalid preview"):
+            taken(**wrong)
+
+
 def test_a_tender_no_file_of_which_can_be_read_stops_before_any_request_and_lists_its_files(owner, site, google,
                                                                                                environment):
     cloud, env = environment
@@ -1167,6 +1184,28 @@ def test_a_reading_stopped_by_a_money_limit_goes_on_for_its_uploader_and_pays_no
     assert status(user, url + "/review")["posts"]
     finished = stored(owner)
     assert user("POST", url + "/retry")[0] == 409 and stored(owner) == finished
+
+
+def test_a_reading_begun_before_a_group_lost_its_requirements_and_counts_goes_on_and_finishes(submitted, owner,
+                                                                                               environment):
+    """The live database holds groups as earlier releases stored them, without the page of a count they left out.
+    PostgreSQL takes a group back only as it is stored."""
+    company, _, user, url, _ = submitted
+    cloud, env = environment
+    authorize(owner, company)
+    cloud.model = rejected("review")
+    once(env)
+    once(env)
+    source = ref(1) | {"name": "0", "boxes": [[0, 0, 9, 9]], "ar": 1.4, "ocr": False}
+    held = json.dumps({"rows": [{"text": "Montera i hus 1", "refs": [source]}],
+                       "tallies": [{"what": "Uttag hus 1", "n": 1, "how": "Angivet", "countSource": True,
+                                    "refs": [source]}]})
+    owner.execute("UPDATE jobs SET preview = preview || %s, checked_groups = (SELECT jsonb_object_agg(key, value || %s)"
+                  " FROM jsonb_each(checked_groups))", (held, held))
+    assert owner.execute("DELETE FROM reading_pages WHERE path = 'D1-1.webp'").rowcount == 1
+    paid, cloud.model = len(cloud.asked), answer
+    assert resumed(user, url, env)["processed"] == 2
+    assert status(user, url + "/review")["posts"] and len(cloud.asked) == paid + 1
 
 
 def test_a_refused_answer_is_checked_again_for_free_and_each_click_buys_that_step_one_more(owner, site, google,

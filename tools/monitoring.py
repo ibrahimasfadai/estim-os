@@ -91,7 +91,7 @@ def _snapshot(db: Connection, job: UUID) -> list[dict]:
     # One statement per reading. Do not select amounts, raw labels, ticket IDs, content or failure messages.
     with db.cursor(row_factory=dict_row) as cursor:
         return cursor.execute(_READING + """
-            SELECT j.trace_id, j.submitted, j.sealed, j.requeued, j.first_source, j.refusal,
+            SELECT j.trace_id, j.submitted, j.sealed, j.requeued, j.refusal,
                 s.state, s.reason, s.expired, j.lease_until, statement_timestamp() AS observed,
                 CASE WHEN j.failure->>'reason' IN ('worker-capacity','record','gateway','provider','request',
                      'tries','handover','cut','incomplete','too-large','unsupported','input-unavailable')
@@ -198,8 +198,6 @@ def _payload(rows: list[dict]) -> bytes:
         number = last["number"] + 1 if last["phase"] == phase else 1
         add(f"queue-{phase}-{number}", "queue", job["lease_until"] if replacement else queued, end,
             "stopped" if job["state"] == "stopped" else "waiting", root, phase=phase, number=number)
-    if job["first_source"]:
-        add("source", "first_checked_source", job["submitted"], job["first_source"], "ok", root)
     if job["finished"]:
         if job["state"] == "completed":
             add("publication", "publication", end, end, "ok", root)
@@ -248,19 +246,17 @@ def job_health(db: Connection) -> list[dict]:
                 extract(epoch FROM statement_timestamp()-s.waiting_since) AS queued,
                 CASE WHEN s.running THEN extract(epoch FROM statement_timestamp()-
                     coalesce(j.progress,a.started)) END AS idle,
-                CASE WHEN j.first_source IS NULL THEN extract(epoch FROM statement_timestamp()-j.submitted) END AS wait,
                 s.expired
             FROM estim.jobs j JOIN estim.job_status s ON s.id=j.id
             LEFT JOIN estim.job_attempts a ON (a.firm,a.job,a.id)=(j.firm,j.id,j.attempt)
             WHERE s.state NOT IN ('completed','stopped')
         )
-        SELECT phase,greatest(0,max(queued)),greatest(0,max(idle)),greatest(0,max(wait)),
-            count(*) FILTER (WHERE expired)
+        SELECT phase,greatest(0,max(queued)),greatest(0,max(idle)),count(*) FILTER (WHERE expired)
         FROM phases LEFT JOIN active USING (phase) GROUP BY phase
     """).fetchall()
     samples = []
-    for phase, queue, idle, wait, expired in rows:
-        for name, age in (("queue_seconds", queue), ("idle_seconds", idle), ("source_wait_seconds", wait)):
+    for phase, queue, idle, expired in rows:
+        for name, age in (("queue_seconds", queue), ("idle_seconds", idle)):
             samples.append(_sample("worker", phase, name, float(age), "WARNING" if age >= 120 else "INFO"))
         samples.append(_sample("worker", phase, "expired_leases", expired, "WARNING" if expired else "INFO"))
     bills = db.execute("""

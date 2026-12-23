@@ -382,6 +382,14 @@ def test_only_a_failure_google_does_not_bill_gives_the_hold_back(cloud, model, b
     assert "PRIVATE" not in str(cloud.docs)
 
 
+def test_the_code_google_refused_with_is_in_the_servers_log_beside_the_reading_and_nothing_else(cloud, capsys):
+    """An operator finds a stopped reading by its id. Google's own words can hold the tender's."""
+    everywhere(cloud, lambda req: (429, {"error": {"message": "PRIVATE"}}))
+    assert ask(gateway()) == 429
+    out = capsys.readouterr()
+    assert out.out + out.err == f"Vertex AI answered 429: reading r1, model {FLASH}\n"
+
+
 def modal(field, *parts):
     return bill(950_000, 1, cached=940_000) | {field: [{"modality": kind, "tokenCount": n} for kind, n in parts]}
 

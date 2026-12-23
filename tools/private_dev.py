@@ -56,7 +56,7 @@ UNREAD = [("Ritningar/E-20 Plan 2.dwg", "dwg"), ("Handlingar/Beskrivning.pages",
 @dataclass(frozen=True)
 class Stored:
     """What a managed run keeps on the server, built by today's code from a stored run's answers."""
-    run: Path    # the copy the result was built in, which the previews are boxed from
+    run: Path    # the copy the result was built in
     name: str
     bundle: dict
     report: dict
@@ -64,44 +64,23 @@ class Stored:
     sources: dict
     files: list[dict]    # the file check
     manifest: list[dict]    # the uploaded files: path, size, sha256, digests
-    krav: list[dict]
-    tallies: list[dict]
+    docs: list[dict]    # each document's code and name
 
     def page(self, name: str) -> bytes:
         return (self.run / "b/pages" / name).read_bytes()
 
-    def preview(self, processed: int, limit: int | None) -> tuple[dict, dict[str, bytes]]:
-        """The checked requirements and counts of the first pages read, as a checkpoint commits them."""
-        from api import reading
-        from pipeline import preview
-
-        files = json.loads((self.run / "intake.json").read_bytes())["files"]
-        order = [(f["id"], p["p"]) for f in files for p in f["pages"]]
-        allowed = set(order[:processed])
-        names = {f["id"]: f["name"] for f in files if "id" in f}
-
-        def inside(*refs) -> bool:
-            return all((r["d"], r["p"]) in allowed for r in refs if r)
-
-        rows = [k for k in self.krav if k["refs"] and inside(*k["refs"])][:limit]
-        tallies = [t for t in self.tallies if inside(t.get("src"), t.get("guide"), *t["refs"])]
-        if limit is not None:
-            tallies = tallies[:limit // 3]
-        (self.run / "preview.json").unlink(missing_ok=True)
-        read = dict(Counter(names[d] for d, _ in order[:processed]))
-        if not preview.publish(self.run, rows, processed, len(order), tallies, (1, read)):
-            raise ValueError("no preview")
-        _, snapshot, pages = reading.checkpoint(self.run, set())
-        assert snapshot is not None
-        snapshot.pop("group")
-        return snapshot, pages
+    def progress(self, processed: int) -> dict:
+        """How far a reading of this many pages has come, as its checkpoints leave it."""
+        order = [f["name"] for f in self.files for _ in range(f["pages"])]
+        return {"processed": processed, "total": len(order), "read": dict(Counter(order[:processed])),
+                "docs": self.docs}
 
 
 def stored(run: Path, scratch: Path) -> Stored:
     """Build a finished reading's result again, asking nothing, in a copy named as the run."""
     from pipeline import load
-    from pipeline.integrated import read
-    from pipeline.read import Reader, Stop
+    from pipeline.preview import documents
+    from pipeline.read import Stop
     from pipeline.run import rebuild
 
     copy = scratch / run.parent.name / run.name
@@ -111,14 +90,13 @@ def stored(run: Path, scratch: Path) -> Stored:
         files = {path: json.loads(raw) for path, raw in rebuild(copy).items()}
     except Stop as stop:
         raise SystemExit(f"{run}: {stop}") from None
-    tallies = read(Reader(copy, data))["tallies"]
     bundle, ledger = files["bundle.json"], copy / "attempts.jsonl"
     on_disk = {f["name"]: Path(f["path"]) for f in data["files"]}
     check = [{k: v for k, v in f.items() if k != "why"} for f in load(copy / "files.json")]
     return Stored(copy, bundle["meta"]["name"], bundle, files["report.json"],
                   [json.loads(line) for line in ledger.read_bytes().splitlines()] if ledger.exists() else None,
                   files["sources.json"], check,
-                  [described(f["name"], f["bytes"], on_disk.get(f["name"])) for f in check], bundle["krav"], tallies)
+                  [described(f["name"], f["bytes"], on_disk.get(f["name"])) for f in check], documents(copy))
 
 
 def described(path: str, size: int, source: Path | None = None) -> dict:
@@ -135,14 +113,13 @@ def described(path: str, size: int, source: Path | None = None) -> dict:
 @dataclass(frozen=True)
 class State:
     """One seeded tender. stage says how far it came: open (uploaded, never sent), check-queued, checking,
-    check-expired, check-stopped, queued, reading, stopped or completed. read is (pages read, rows shown) of its
-    preview."""
+    check-expired, check-stopped, queued, reading, stopped or completed. read is how many pages are read."""
     name: str
     stage: str
     reason: str | None = None
     failure: dict | None = None
     refusal: str | None = None
-    read: tuple[int, int | None] | None = None
+    read: int = 0
     steps: int = 41
     files: str | None = "check"    # the file check: check, duplicate, unread or None before intake
     step: str | None = None    # the step the worker names once the files are read: facts, build or link
@@ -154,11 +131,7 @@ def states(stored: Stored) -> list[State]:
     states and stop reasons of api/schema.sql."""
     total = sum(f["pages"] for f in stored.files)
 
-    def upto(pages: int, rows: int) -> tuple[int, int]:
-        """(pages read, rows shown) of a reading that stopped part way, within a shorter tender's pages."""
-        return min(pages, total), rows
-
-    some = upto(120, 40)
+    some = min(120, total)
     # The file the storage and size stops name: the largest one-page PDF, else the largest PDF, else the largest file.
     pdf = max(stored.files, key=lambda f: (f["kind"] == "pdf", f["pages"] == 1, f["bytes"]))
     first = stored.files[0]
@@ -173,16 +146,16 @@ def states(stored: Stored) -> list[State]:
         return {"step": step, "section": part, "reason": why}
 
     return [
-        State(stored.name, "completed", read=(total, None), steps=len(stored.report["calls"])),
+        State(stored.name, "completed", read=total, steps=len(stored.report["calls"])),
         State("Ej inskickad", "open"),
         State("Filkontroll i kö", "check-queued", files=None),
         State("Filkontroll pågår", "checking", files=None),
         State("Läsning i kö", "queued", files=None),
-        State("Läsning pågår", "reading", read=upto(180, 150)),
-        State("Läsning efter sista sidan", "reading", read=(total, 150), step="build"),
-        State("Dubblett i underlaget", "reading", read=upto(60, 40), files="duplicate",
+        State("Läsning pågår", "reading", read=min(180, total)),
+        State("Läsning efter sista sidan", "reading", read=total, step="build"),
+        State("Dubblett i underlaget", "reading", read=min(60, total), files="duplicate",
               extra=[(copy["name"], copy["bytes"])]),
-        stop("Avbruten", "cancelled", read=upto(140, 60)),
+        stop("Avbruten", "cancelled", read=min(140, total)),
         stop("Stopp · dagens budget", refusal="day", failure=at("list-30", "gateway"), read=some),
         stop("Stopp · månadens budget", refusal="month", failure=at("list-30", "gateway"), read=some),
         stop("Stopp · total budget", refusal="experiment", failure=at("list-30", "gateway"), read=some),
@@ -201,15 +174,15 @@ def states(stored: Stored) -> list[State]:
              files=None, steps=0),
         State("Stopp · originalet vid filkontrollen", "check-stopped", "invalid_input",
               {"file": pdf["name"], "reason": "input-unavailable"}, files=None, steps=0),
-        stop("Stopp · ett avsnitt blev inte klart", failure=at("posts-5", part=section), read=(total, 300)),
+        stop("Stopp · ett avsnitt blev inte klart", failure=at("posts-5", part=section), read=total),
         stop("Stopp · filer läses inte", failure={"reason": "unsupported", "step": "intake"}, files="unread",
              steps=0, extra=[(name, 48213 + i) for i, (name, _) in enumerate(UNREAD)]),
         stop("Stopp · för stor del", failure={"file": pdf["name"], "reason": "too-large", "step": "intake"},
              steps=0),
-        stop("Stopp · resultatet gick inte att verifiera", failure={"reason": "record"}, read=(total, 60)),
-        stop("Stopp · anbudsformuläret", failure=at("form-1"), read=(total, 60)),
-        stop("Stopp · fördelningen på avsnitt", failure=at("frame"), read=(total, 60)),
-        stop("Stopp · slutkontrollen", failure=at("review"), read=(total, 60)),
+        stop("Stopp · resultatet gick inte att verifiera", failure={"reason": "record"}, read=total),
+        stop("Stopp · anbudsformuläret", failure=at("form-1"), read=total),
+        stop("Stopp · fördelningen på avsnitt", failure=at("frame"), read=total),
+        stop("Stopp · slutkontrollen", failure=at("review"), read=total),
         stop("Stopp · sidorna gick inte att läsa", failure=at("intake", "failed"), files=None, steps=0),
         stop("Stopp · kraven kunde inte kontrolleras", failure=at("list-30"), read=some),
         State("Stopp · tiden för filkontrollen gick ut", "check-expired", files=None, steps=0),
@@ -235,13 +208,11 @@ def file_check(stored: Stored, kind: str | None) -> list[dict] | None:
 
 def seed(db: psycopg.Connection, person: UUID, firm: UUID, suffix: str, stored: Stored) -> list[tuple[str, str]]:
     """Every seeded tender as (name, path in the app). The times run back from now, the newest first."""
-    out, previews = [], {}
+    out = []
     now = datetime.now(UTC)
     for i, state in enumerate(states(stored)):
         submitted = now - timedelta(minutes=30 + 7 * i, seconds=20)
-        if state.read and state.read not in previews:
-            previews[state.read] = stored.preview(*state.read)
-        tender = add(db, person, firm, suffix, stored, state, submitted, previews.get(state.read, (None, {})))
+        tender = add(db, person, firm, suffix, stored, state, submitted)
         out.append((state.name, f"/nytt/{tender}" if state.stage == "open" else f"/p/{tender}/oversikt"))
     return out
 
@@ -253,8 +224,8 @@ def one(db: psycopg.Connection, sql: LiteralString, params: tuple) -> UUID:
 
 
 def add(db: psycopg.Connection, person: UUID, firm: UUID, suffix: str, stored: Stored, state: State,
-        submitted: datetime, shown: tuple[dict | None, dict[str, bytes]]) -> UUID:
-    """One tender with its upload, files, job, attempts, cited pages and, when finished, its result, written as the
+        submitted: datetime) -> UUID:
+    """One tender with its upload, files, job, attempts and, when finished, its result and cited pages, written as the
     rows a worker leaves. The schema's triggers act on update and delete, so these inserts pass them by."""
     stage = state.stage
     sealed = stage in ("queued", "reading", "stopped", "completed")
@@ -298,37 +269,32 @@ def add(db: psycopg.Connection, person: UUID, firm: UUID, suffix: str, stored: S
         finished = check_start + timedelta(seconds=9)
     tickets = [uuid4() for _ in attempts]
     ticket = tickets[-1] if tickets else None
-    preview, pages = shown
-    if preview:
-        preview = preview | {"slug": str(tender), "run_id": str(run), "attempt": str(ticket), "version": uuid4().hex}
     running = stage in ("checking", "reading")
     job_state = {"check-queued": "pending_verification", "checking": "pending_verification",
                  "check-expired": "pending_verification", "check-stopped": "stopped"}.get(stage, stage)
     last = finished or datetime.now(UTC)
     draft = [{"nr": p["nr"], "name": p["name"], "q": p["q"], "unit": p["unit"]} for p in stored.bundle["posts"]]
     db.execute("""
-        INSERT INTO jobs (firm, tender, id, submitted, sealed, progress, first_source, finished, refusal, person,
-                          suffix, inputs, verified, verified_bytes, steps, state, reason, attempt, worker,
+        INSERT INTO jobs (firm, tender, id, submitted, sealed, progress, finished, refusal, person, suffix, inputs,
+                          verified, verified_bytes, steps, state, reason, attempt, worker,
                           lease_until, verified_files, files, preview, failure, draft, step)
-        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,upload_inputs(%s),%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,upload_inputs(%s),%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
     """, (firm, tender, run, submitted, sealed_at, min(last, datetime.now(UTC)) if attempts else None,
-          read_start + timedelta(seconds=50) if preview and read_start else None, finished, state.refusal, person,
-          suffix, tender, Jsonb(verified), sum(f["size"] for f in manifest if str(versions[f["path"]]) in verified),
+          finished, state.refusal, person, suffix, tender, Jsonb(verified),
+          sum(f["size"] for f in manifest if str(versions[f["path"]]) in verified),
           state.steps if stage in ("reading", "stopped", "completed") else 0, job_state, state.reason, ticket,
           WORKER if ticket else None, datetime.now(UTC) + timedelta(days=365) if running else None, len(verified),
           Jsonb(file_check(stored, state.files)) if stage in ("reading", "stopped", "completed") and state.files
-          else None, Jsonb(preview) if preview else None, Jsonb(state.failure) if state.failure else None,
-          Jsonb(draft) if stage == "completed" else None, state.step))
+          else None, Jsonb(stored.progress(state.read)) if state.read else None,
+          Jsonb(state.failure) if state.failure else None, Jsonb(draft) if stage == "completed" else None, state.step))
     for (phase, queued, started, ended, outcome), number in zip(attempts, tickets, strict=True):
         db.execute("INSERT INTO job_attempts (firm, job, id, worker, phase, queued, started, heartbeat, ended, outcome)"
                    " VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                    (firm, run, number, WORKER, phase, queued, started, ended or datetime.now(UTC), ended, outcome))
     if stage == "completed":
-        pages = pages | {name: stored.page(name) for name in stored.sources["pages"]}
-    for name, image in pages.items():
-        db.execute("INSERT INTO reading_pages (firm, job, attempt, path, image) VALUES (%s,%s,%s,%s,%s)",
-                   (firm, run, ticket, name, image))
-    if stage == "completed":
+        for name in stored.sources["pages"]:
+            db.execute("INSERT INTO reading_pages (firm, job, attempt, path, image) VALUES (%s,%s,%s,%s,%s)",
+                       (firm, run, ticket, name, stored.page(name)))
         bundle = stored.bundle | {"meta": stored.bundle["meta"] | {"id": str(tender)}}
         report = stored.report | {"slug": str(tender), "run_id": str(run)}
         db.execute("""

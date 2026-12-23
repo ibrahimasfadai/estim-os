@@ -191,9 +191,20 @@ class Attempt:
                     return
             ledger = run / "attempts.jsonl"
             history = [json.loads(row) for row in ledger.read_bytes().splitlines()] if ledger.exists() else None
-            self.db.execute("SELECT publish_job(%s,%s,%s,%s,%s,%s,%s,%s,%s)", (
-                *self.key, Jsonb(bundle), Jsonb(report), Jsonb(history) if history else None,
-                Jsonb(sources), list(pages), list(pages.values())))
+
+            def publish(images: dict[str, bytes]):
+                # Binary: as text, the 45 MB of a tender of 402 pages took longer than a statement may.
+                self.db.execute("SELECT publish_job(%s,%s,%s,%s,%s,%s,%s,%s,%b)", (
+                    *self.key, Jsonb(bundle), Jsonb(report), Jsonb(history) if history else None,
+                    Jsonb(sources), list(images), list(images.values())))
+
+            held = {name: pages.pop(name) for name in calls.held & pages.keys()}
+            try:
+                publish(pages)
+            except psycopg.errors.CheckViolation:
+                if not held:
+                    raise
+                publish(pages | held)
 
     def fail(self, detail=None):
         self.db.execute("SELECT fail_job(%s,%s,%s,%s,%s)",
@@ -209,6 +220,7 @@ class Calls:
     allowed: dict[Path, tuple[str, str]] = field(default_factory=dict)
     locks: dict[str, threading.Lock] = field(default_factory=dict)
     saved: set[str] = field(default_factory=set)
+    held: set[str] = field(default_factory=set)    # pages of groups that an earlier release stored
 
     refusal: str | None = None
 
@@ -238,11 +250,20 @@ class Calls:
     def checkpoint(self):
         inventory, snapshot, pages = reading.checkpoint(self.run, self.saved)
         if snapshot:
-            snapshot["attempt"] = str(self.attempt.ticket)
-        self.attempt.db.execute("SELECT checkpoint_job(%s,%s,%s,%s,%s,%s,%s)", (
-            *self.attempt.key, Jsonb(inventory) if inventory is not None else None,
-            Jsonb(snapshot) if snapshot else None, list(pages), list(pages.values())))
-        self.saved.update(pages)
+            _, run, ticket = self.attempt.key
+            snapshot |= {"slug": str(self.attempt.tender), "run_id": str(run), "attempt": str(ticket),
+                         "rows": [], "tallies": []}    # checkpoint_job still takes a group's requirements and counts
+        try:
+            self.attempt.db.execute("SELECT checkpoint_job(%s,%s,%s,%s,%s,%s,%s)", (
+                *self.attempt.key, Jsonb(inventory) if inventory is not None else None,
+                Jsonb(snapshot) if snapshot else None, list(pages), list(pages.values())))
+            self.saved.update(pages)
+        except psycopg.errors.CheckViolation:
+            # An earlier release stored this group with its requirements and counts, and perhaps without a page that the
+            # result cites. The group stays as it is.
+            if not snapshot:
+                raise
+            self.held.update(pages)
         if inventory is not None:
             if not any(f["pages"] for f in inventory):
                 raise reading.Refused(415, "unreadable submission")

@@ -58,14 +58,11 @@ answer ends or reaches the limit, then keeps the segments as one answer, their t
 group of several pages whose answer reaches the limit is asked again as two halves, `list-<n>-a` and `list-<n>-b`. An
 answer that is not whole, or that the check refuses, is kept in `calls/<nnn>-<step>.incomplete.json`.
 
-### Sources during a reading
+### Progress during a reading
 
-After each group of pages the reader writes `preview.json`, the requirements and the suggested counts of that group
-whose quotes stand on their lines, and draws the pages they cite. The app shows them while the reading goes on. A
-row without a located quote is left out, and so is a count without one outside the lines of a drawing's `guide`. If the
-reader supplies a source for a count and it fails verification, the count is left out. If none was supplied, the app
-labels the other passages as material for the estimator to check. The preview adds no model request, and the
-calculation does not use it.
+After each group of pages the reader draws the pages its answers cite and writes `preview.json`. The worker saves both,
+so the app shows how many pages of each file are read, and the result finds most of its pages already saved. This adds
+no model request, and the calculation does not use it.
 
 ## Measure a change
 
@@ -339,7 +336,7 @@ The gateway holds the bill.
 | `cuts/<doc>-<key>.pdf` | a PDF of the chosen pages of a tender PDF, `key` from the PDF's sha256 and the pages; made once, so a continued run names the same file |
 | `attempts.jsonl` | the start and the end of each request, and the balance (see The records of a reading) |
 | `splits/<step>.json` | names the incomplete answer of a group that was asked again as two halves, by its sha256 |
-| `preview.json` | the checked sources of the last group of pages while the reading goes on (see Sources during a reading) |
+| `preview.json` | the last group of pages done: its number, how many of its pages each file gave, the pages its answers cite, all pages of the tender, and each document's code and name with whether the tender prints the code (see Progress during a reading) |
 | `calls/<nnn>-<step>.incomplete.json` | an answer that was not whole, as a record holds one: paid for, and not used |
 | `calls/<nnn>-<step>.json` | one answer of the model, `<nnn>` the step's number in seven digits so the names sort in the order of the steps: step, model, the model version that answered, thinking level, seconds, finish reason, the segments it came in, token usage summed over them, the answer text, and the request as sent, each PDF and picture given by its sha256 |
 | `bundle.json` | `ProjectBundle` with `meta.id` = slug |

@@ -148,8 +148,9 @@ single-page PDF is named in `failure.file`. A missing, changed or corrupt stored
 for storage recovery. Only the submitting owner can see these details before sealing. After sealing, the
 current assignment controls access.
 
-Each checkpoint commits cited page images and their references together. A replacement keeps all checked groups
-and reuses their original page images. While a reading runs and after it stops, no route serves its evidence or page
+Each checkpoint commits a group's number of pages read and the images of the pages it cites together. A replacement
+keeps all checked groups and reuses their original page images. A group that an earlier release stored also holds
+its requirements and counts, which nothing reads. While a reading runs and after it stops, no route serves its page
 images. A published result serves its cited pages through the review route. A successful end event, matching IDs
 and the hashes its report names precede publication. The report, reader ledger and provider replies stay private.
 

@@ -144,17 +144,13 @@ def verify(db: Connection, tender: str):
             OR j.steps <> (SELECT count(*) FROM provider_steps p WHERE p.job=j.id AND p.answer IS NOT NULL)
         )
     """, (tender,)).fetchone(), "reconcile inputs, receipts and published result")
-    for run, ticket, preview, sources, name, bundle, fingerprint in db.execute("""
-        SELECT j.id,j.attempt,j.preview,r.sources,t.name,r.bundle,r.fingerprint FROM jobs j
+    for run, ticket, sources, name, bundle, fingerprint in db.execute("""
+        SELECT j.id,j.attempt,r.sources,t.name,r.bundle,r.fingerprint FROM jobs j
         JOIN tenders t ON t.id=j.tender LEFT JOIN reading_results r ON r.job=j.id
         WHERE j.tender=%s
     """, (tender,)):
         pages = dict(db.execute("SELECT path,encode(digest,'hex') FROM reading_pages WHERE job=%s AND attempt=%s",
                                 (run, ticket)).fetchall())
-        if preview:
-            require(all(f"{ref['d']}-{ref['p']}.webp" in pages
-                        for row in preview["rows"] + preview.get("tallies", []) for ref in row["refs"]),
-                    "recover preview evidence")
         if sources is not None:
             cited = {f"{ref['d']}-{ref['p']}.webp" for ref in sources["refs"]}
             require(cited == sources["pages"].keys() and all(pages.get(p) == sources["pages"][p] for p in cited),

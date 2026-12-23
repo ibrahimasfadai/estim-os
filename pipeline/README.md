@@ -192,8 +192,9 @@ without a quantified in-scope post or an explicit reason for setting them aside.
 The gateway holds the bill. A rejected answer with a known bill can be tried once more. A rejected answer
 with an unreadable receipt stops the reading. Inspect the ledger and the outstanding holds before resuming.
 
-When our own check rejects both answers to the plan (`frame`) or to a section (`posts-<k>`), the reading goes on
-without it. `missing` under `integrated` holds the step and the check's words. The posts of a missing
+When our own check rejects both answers to the plan (`frame`), to a section (`posts-<k>`) or to the conflicts
+(`reconcile`), the reading goes on without it. `missing` under `integrated` holds the step and the check's words.
+Without `reconcile` only its internal notes are left out. The posts of a missing
 section stand outside the total as `EXT` with no unit, and so does a percentage of such a post. No requirement is
 linked to a post without a unit, and the app and the Excel file count these posts. Without a plan the result has its
 requirements and no posts. Every other step whose answer is rejected twice stops the reading. On the live site its

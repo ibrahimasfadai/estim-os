@@ -517,8 +517,8 @@ class Operations:
     def live(self, path: Path, old: Path | None, step: str, model: str, request: dict, takes: tuple,
              check: Callable[[dict], dict], split: bool) -> dict:
         """The checked answer, of two at most, or more where a reading was put back after our check refused them. The
-        plan or a section whose two answers our own check refused has none: the reading goes on without it, and missing
-        holds the check's words."""
+        plan, a section or the conflicts whose two answers our own check refused have none: the reading goes on without
+        it, and missing holds the check's words."""
         r, gateway = self.reader, self.gateway()
         bad = path.with_suffix(".incomplete.json")
 
@@ -586,7 +586,7 @@ class Operations:
                         self.commit_split(step, kept, old)
                         raise Split from None
                     refused += record["finish"].startswith("STOP")
-                    if refused == 2 and not r.only and (step == "frame" or step.startswith("posts-")):
+                    if refused == 2 and not r.only and (step in ("frame", "reconcile") or step.startswith("posts-")):
                         with r.lock:
                             self.missing[step] = str(error)
                             del self.dependencies[step]

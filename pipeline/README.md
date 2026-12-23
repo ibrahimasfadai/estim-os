@@ -441,8 +441,8 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    post has. A label printed once on each of several sheets counts once, when no more are bought. A post has rows only
    when the drawings print at least as many as it says and no other post has one of its labels. `lvl` is `R` when the
    pieces of its purchase rows bear the drawings out, and then the app's button takes their number; it is `A` when the
-   button keeps the post's own, as when only its `name` gives the labels or a quote names several that the post's text
-   does not. A sheet of the post's section that was read from its picture and not counted has a row without a label.
+   button keeps the post's own, as when only its `name` gives the labels or a row's quotes name several that the post's
+   text does not. A sheet of the post's section that was read from its picture and not counted has a row without a label.
    The table changes no post and no hour.
 
 ## Run folder

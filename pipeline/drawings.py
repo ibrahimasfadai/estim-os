@@ -28,9 +28,9 @@ def table(bundle: dict, data: dict, index: dict, overlap: dict, lines: dict, sco
     The rows are marked R, and the app's button takes their number, when the reading's own list of the post's things
     bears it out: its pieces are within AGREE of what the drawings print for the same labels, and at most MOST times the
     post's number, for a bathroom with three lamps is counted in bathrooms. They are marked A otherwise. They are also
-    marked A where only the post's name gives the labels, and where a quote names several and the post's text none of
-    them: one can be there to compare with. So they are where the post's number already is what the drawings print for
-    its list: a label that only the text names can be there to say that the lamp is not in the post.
+    marked A where only the post's name gives the labels, and where a row's quotes name several and the post's text
+    none of them: one can be there to compare with. So they are where the post's number already is what the drawings
+    print for its list: a label that only the text names can be there to say that the lamp is not in the post.
 
     A sheet that the plan gave the post's section and whose print is no text gives a row without a label or a ring."""
     pages = {(f["id"], p["p"]): p for f in data["files"] for p in f["pages"] if not p.get("duplicate_of")}
@@ -69,11 +69,10 @@ def table(bundle: dict, data: dict, index: dict, overlap: dict, lines: dict, sco
                 uncoded.append((row, nr))
     coded, unsure = set(holders), set()
     for row, nr in uncoded:
-        quotes = [told(ref.get("q")) for ref in row["refs"]]
-        labels = set().union(*quotes)
+        labels = told(*(ref.get("q") for ref in row["refs"]))
         if len(row["posts"]) > 1 or labels & said[nr]:
             labels &= said[nr]
-        elif any(len(quote) > 1 for quote in quotes):
+        elif len(labels) > 1:
             unsure.add(nr)
         give(nr, labels - coded, row)
     titled = {nr: told(posts[nr]["name"]) - holders.keys()

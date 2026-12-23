@@ -20,7 +20,7 @@ import time
 import urllib.error
 import urllib.request
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -45,7 +45,6 @@ T = TypeVar("T")
 # Each stops as Ctrl-C does: Ctrl-C itself, a parent that stops it and a terminal that closes. Set even when a shell
 # started this in the background with SIGINT ignored.
 STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
-TENDER = ROOT / "tests/tender/Husen"    # the stand-in's model has answers to this one alone
 EMAIL, PASSWORD, FIRM = "estimator@example.test", "lokal-demo-1", "Exempelfirman AB"
 STORED_EMAIL, STORED_FIRM = "stored@example.test", "Lagrade läsningar AB"    # --run's account and firm
 WORKER = "estim_consumer"
@@ -356,6 +355,31 @@ def add(db: psycopg.Connection, person: UUID, firm: UUID, suffix: str, stored: S
     return tender
 
 
+class Switch(fake.Site):
+    """The stand-in's model, which app/e2e can stop: POST {"hold": [step], "spoil": [step]} says from now on which of
+    the reading's steps (fake.model_step) wait for their answer and which get one that no reading can use."""
+    def __init__(self):
+        self.hold: list[str] = []
+        self.spoil: list[str] = []
+        self.changed = threading.Condition()
+
+    def refusal(self, method: str, url: str, headers: Mapping[str, str]) -> None:
+        return None
+
+    def handle(self, method: str, url: str, body: bytes | None) -> tuple[int, dict]:
+        said = json.loads(body or b"{}")
+        with self.changed:
+            self.hold, self.spoil = said.get("hold", []), said.get("spoil", [])
+            self.changed.notify_all()
+        return 200, {}
+
+    def model(self, body: dict) -> tuple[int, dict]:
+        step = fake.model_step(body)
+        with self.changed:
+            self.changed.wait_for(lambda: step not in self.hold)
+            return fake.said({}) if step in self.spoil else fake.stored(body)
+
+
 @contextmanager
 def held() -> Iterator[None]:
     """A stop that comes inside waits for the end, so no server is started and then forgotten."""
@@ -456,13 +480,14 @@ def served(site: fake.Site) -> str:
     return f"http://127.0.0.1:{server.server_port}"
 
 
-def product(processes: Processes, url: str, google: Identity) -> str:
+def product(processes: Processes, url: str, google: Identity, model: Callable[[dict], tuple[int, dict]],
+            *serve: str | Path) -> str:
     """Start the API, the AI gateway, the file service and the worker, each on the settings Finland gives it but for a
-    stand-in's address in Google's place. The API's address."""
+    stand-in's address in Google's place. serve is the API's own options. The API's address."""
     originals = fake.Bucket(TOKEN)
-    cloud = served(fake.Private(originals, PROJECT, fake.only_invented))
+    cloud = served(fake.Private(originals, PROJECT, model))
     python = [sys.executable, "-I"]
-    processes.start("api", [*python, "tests/replica.py", "--port", "0"], {
+    processes.start("api", [*python, "tests/replica.py", *serve], {
         "ESTIM_DATA": str(processes.root), "DATABASE_URL": url + " user=estim_app", "GOOGLE_CLOUD_PROJECT": PROJECT,
         "IDENTITY_API_KEY": KEY, "IDENTITY_URL": google.url, "GCE_METADATA_HOST": urlsplit(google.url).netloc,
         "LOCAL_STORAGE": served(originals)})
@@ -508,9 +533,9 @@ def upload(processes: Processes, api: str, company: UUID) -> str:
         return json.loads(raw)
 
     client.headers["X-Estim-Session"] = ask("POST", "/api/login", {"email": EMAIL, "password": PASSWORD})["session"]
-    sources = {f"{TENDER.name}/{path.name}": path for path in sorted(TENDER.glob("*.pdf"))}
+    sources = {str(path.relative_to(fake.TENDER.parent)): path for path in sorted(fake.TENDER.rglob("*.*"))}
     files = [described(name, path.stat().st_size, path) for name, path in sources.items()]
-    sent = ask("POST", f"/api/firms/{company}/uploads", {"name": TENDER.name, "request": str(uuid4()), "files": [
+    sent = ask("POST", f"/api/firms/{company}/uploads", {"name": fake.TENDER.name, "request": str(uuid4()), "files": [
         {k: f[k] for k in ("path", "size", "digests")} for f in files]})
     tender = f"/api/projects/{sent['tender']}"
     for f in sent["files"]:
@@ -528,7 +553,7 @@ def upload(processes: Processes, api: str, company: UUID) -> str:
 
     job = processes.wait("the reading", read)
     if job["state"] != "completed":
-        raise SystemExit(f"the reading of {TENDER.name} stopped: {json.dumps(job, ensure_ascii=False)}")
+        raise SystemExit(f"the reading of {fake.TENDER.name} stopped: {json.dumps(job, ensure_ascii=False)}")
     return f"/p/{sent['tender']}/oversikt"
 
 
@@ -542,7 +567,7 @@ def answers(url: str) -> bool:
     return True
 
 
-def run(stack: ExitStack, port: int, reading: Path | None) -> None:
+def run(stack: ExitStack, port: int, reading: Path | None, built: bool) -> None:
     began = time.monotonic()
     root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="estim-dev-")))
     env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "TERM") if k in os.environ} | {"TMPDIR": str(root)}
@@ -550,12 +575,17 @@ def run(stack: ExitStack, port: int, reading: Path | None) -> None:
     # The pipeline reads settings too when it builds the stored reading again: it finds an empty data folder.
     os.environ.clear()
     os.environ.update(env, ESTIM_DATA=str(root))
-    google = Identity()
+    google, switch = Identity(), Switch()
     url = database(processes)
-    api = product(processes, url, google)
     app = f"http://127.0.0.1:{port}"
-    processes.start("app", ["bun", "run", "dev", "--host", "127.0.0.1", "--port", str(port), "--strictPort"],
-                    {"VITE_ESTIM_API": "/", "ESTIM_API": api}, ROOT / "app")
+    if built:
+        subprocess.run(["bunx", "vite", "build", "--outDir", root / "app", "--logLevel", "error"], env=env,
+                       cwd=ROOT / "app", check=True)
+        api = product(processes, url, google, switch.model, "--port", str(port), "--app", root / "app")
+    else:
+        api = product(processes, url, google, switch.model, "--port", "0")
+        processes.start("app", ["bun", "run", "dev", "--host", "127.0.0.1", "--port", str(port), "--strictPort"],
+                        {"VITE_ESTIM_API": "/", "ESTIM_API": api}, ROOT / "app")
     with psycopg.connect(url, user="postgres", autocommit=True, options="-c search_path=estim,pg_catalog") as db:
         _, company, _ = firm(db, google, FIRM, EMAIL)
         db.execute("INSERT INTO worker_firms VALUES (%s,%s)", (WORKER, company))
@@ -570,12 +600,14 @@ def run(stack: ExitStack, port: int, reading: Path | None) -> None:
                 seeded = seed(db, person, shown, suffix, result)
         processes.wait("the app", lambda: answers(app))
         print(f"\nopen {app}/logga-in and log in as {EMAIL} with {PASSWORD}    (Ctrl-C stops everything)\n"
-              f"  {app}{path}  {TENDER.name}, just read from {TENDER.relative_to(ROOT)}\n"
+              f"  {app}{path}  {fake.TENDER.name}, just read from {fake.TENDER.relative_to(ROOT)}\n"
               "Only this invented tender has answers. The reading of any other tender stops.", flush=True)
         if seeded:
             print(f"\nlog in as {STORED_EMAIL} with {PASSWORD} for {reading} and each state of a reading", flush=True)
         for name, path in seeded:
             print(f"  {app}{path}  {name}", flush=True)
+        print(f"the stand-ins take a test's word at {served(switch)} (the model) and {google.url} (the log-in)",
+              flush=True)
         print(f"started in {time.monotonic() - began:.0f} s", flush=True)
         beat = 0.0
         while True:
@@ -595,6 +627,8 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=5173, help="where the app opens; every other server takes a free port")
     ap.add_argument("--run", type=Path, help="a finished run folder of the live reader, to show with each state of a "
                                              "reading")
+    ap.add_argument("--built", action="store_true", help="build the app and let the API serve it, as Finland does; "
+                                                         "app/e2e runs on this")
     a = ap.parse_args()
     if a.run and not a.run.is_dir():
         raise SystemExit(f"no run folder {a.run}")
@@ -612,7 +646,7 @@ def main() -> None:
         signal.signal(number, signal.default_int_handler)
     with ExitStack() as stack:
         try:
-            run(stack, a.port, a.run and a.run.resolve())
+            run(stack, a.port, a.run and a.run.resolve(), a.built)
         finally:
             for number in STOPS:    # a second Ctrl-C must not cut the stopping short
                 signal.signal(number, signal.SIG_IGN)

@@ -4,8 +4,8 @@ countTokens and generateContent, which read a file named by a gs:// URI from tha
 embedContent endpoints for text.
 Like Google, it refuses a request that lacks what Google needs (Cloud.refusal). Cloud.handle answers every other
 request. For the private services, Bucket holds a firm's originals as the API writes them and Private is the cloud the
-services meet; ./dev and tests/test_managed_service.py start the product on the two, with the invented tender in
-tests/tender and the model's answers to it (invented). The tests route urlopen to both, and
+services meet; ./dev and tests/test_managed_service.py start the product on the two, each with the model's answers to
+an invented tender (stored and invented). The tests route urlopen to both, and
 
     python ai_gateway/fake.py 8799
 
@@ -26,6 +26,9 @@ import urllib.request
 import urllib.response
 from collections.abc import Callable, Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+TENDER = Path(__file__).resolve().parents[1] / "tests/tender/Kv Granen"    # what ./dev uploads: stored answers it
 
 
 def prompt_tokens(body: dict) -> int:
@@ -124,7 +127,7 @@ def model_step(body: dict) -> str:
         return "frame"
     if "posts" in fields:
         ram = json.loads(body["contents"][0]["parts"][-2]["text"].partition("\n")[2])
-        return "posts-" + ram["krav"][0]["id"][-1]
+        return "posts-" + next(o["sec"] for o in ram["outline"] if ram["krav"][0]["id"] in o["krav"])
     assert "checklist" in fields, fields.keys()
     return "review"
 
@@ -145,15 +148,31 @@ def invented(body: dict) -> tuple[int, dict]:
             result["tallies"].append(dict(what="Uttag hus 1", n=1, how="Angivet", src=ref(1), refs=[], posts=[],
                                           guide=None))
         result = fast_extract.compact("extract_fast", result, quality=True)
+    return said(result)
+
+
+def said(result: dict) -> tuple[int, dict]:
     return 200, {"candidates": [{"content": {"parts": [{"text": json.dumps(result)}]}, "finishReason": "STOP"}],
                  "usageMetadata": {"promptTokenCount": 11, "candidatesTokenCount": 2, "totalTokenCount": 13}}
 
 
-def only_invented(body: dict) -> tuple[int, dict]:
-    """invented, and Google's 400 to a tender it does not know, which stops that reading at once."""
-    if model_step(body) == "list-1" and not any(ref(i)["q"] in json.dumps(body, ensure_ascii=False) for i in (1, 2)):
+def stored(body: dict) -> tuple[int, dict]:
+    """The model's answers to ./dev's tender, from the file beside it, and Google's 400 to a tender it does not know,
+    which stops that reading at once. A list step gets what the answers say of the pages it shows."""
+    answers = json.loads(TENDER.with_name(f"{TENDER.name}.json").read_text())
+    step, _, section = model_step(body).partition("-")
+    if step == "posts":
+        return said(answers["posts"][section])
+    if step != "list":
+        return said(answers[step])
+    text = "".join(part.get("text", "") for part in body["contents"][0]["parts"])
+    if TENDER.name not in text:
         return 400, {"error": {"code": 400, "status": "INVALID_ARGUMENT", "message": "Not the invented tender."}}
-    return invented(body)
+    pages = [s for s in answers["list"]["sidor"] if f"--- {s['d']} sida {s['p']}" in text]
+    shown = {(s["d"], s["p"]) for s in pages}
+    return said({"sidor": pages, "docs": [d for d in answers["list"]["docs"] if d["id"] in {d for d, _ in shown}],
+                 "krav": [k for k in answers["list"]["krav"] if (k["refs"][0]["d"], k["refs"][0]["p"]) in shown],
+                 "tallies": [t for t in answers["list"]["tallies"] if (t["src"]["d"], t["src"]["p"]) in shown]})
 
 
 def decide(body: dict) -> tuple[int, dict]:

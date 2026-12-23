@@ -1,0 +1,817 @@
+{
+ "list": {
+  "docs": [
+   {
+    "id": "D1",
+    "name": "Beskrivning",
+    "short": "Beskr",
+    "group": "Beskrivningar",
+    "type": "Beskrivning",
+    "relevant": true
+   },
+   {
+    "id": "D2",
+    "name": "Elmängder",
+    "short": "Mängder",
+    "group": "Mängder",
+    "type": "Mängdförteckning",
+    "relevant": true
+   },
+   {
+    "id": "D3",
+    "name": "E-10 Plan 1",
+    "short": "E-10",
+    "group": "Ritningar",
+    "type": "Ritning",
+    "relevant": true,
+    "sheet": {
+     "code": "E-10",
+     "title": "Belysning plan 1"
+    }
+   },
+   {
+    "id": "D5",
+    "name": "Utebelysning",
+    "short": "Ute",
+    "group": "Beskrivningar",
+    "type": "Beskrivning",
+    "relevant": true
+   }
+  ],
+  "krav": [
+   {
+    "cat": "arbete",
+    "text": "Montera 12 uttag i källaren",
+    "refs": [
+     {
+      "d": "D1",
+      "p": 1,
+      "line": 3,
+      "endLine": 3,
+      "q": "Montera 12 uttag i källaren."
+     }
+    ]
+   },
+   {
+    "cat": "arbete",
+    "text": "Montera armaturer A1 i trapphuset",
+    "refs": [
+     {
+      "d": "D1",
+      "p": 1,
+      "line": 4,
+      "endLine": 4,
+      "q": "Montera armaturer A1 i trapphuset enligt ritning E-10."
+     }
+    ]
+   },
+   {
+    "cat": "arbete",
+    "text": "Anslut fläktaggregat i undercentralen",
+    "refs": [
+     {
+      "d": "D1",
+      "p": 1,
+      "line": 5,
+      "endLine": 5,
+      "q": "Anslut fläktaggregat i undercentralen."
+     }
+    ]
+   },
+   {
+    "cat": "annans",
+    "text": "Byggentreprenören ordnar byggström",
+    "refs": [
+     {
+      "d": "D1",
+      "p": 1,
+      "line": 6,
+      "endLine": 6,
+      "q": "Byggström ordnas av byggentreprenören."
+     }
+    ]
+   },
+   {
+    "cat": "villkor",
+    "text": "Anbudet gäller i 60 dagar",
+    "refs": [
+     {
+      "d": "D1",
+      "p": 2,
+      "line": 2,
+      "endLine": 2,
+      "q": "Anbudet ska gälla i 60 dagar."
+     }
+    ]
+   },
+   {
+    "cat": "arbete",
+    "text": "Sätt dosor för kommande laddplatser i garaget",
+    "refs": [
+     {
+      "d": "D1",
+      "p": 2,
+      "line": 3,
+      "endLine": 3,
+      "q": "Sätt dosor för kommande laddplatser i garaget."
+     }
+    ]
+   },
+   {
+    "cat": "material",
+    "text": "Leverera 240 m installationskabel i garaget",
+    "refs": [
+     {
+      "d": "D2",
+      "p": 1,
+      "line": 5,
+      "endLine": 5,
+      "q": "A2: Installationskabel i garage"
+     },
+     {
+      "d": "D2",
+      "p": 1,
+      "line": 6,
+      "endLine": 6,
+      "q": "B2: 240"
+     }
+    ]
+   },
+   {
+    "cat": "material",
+    "text": "Mängdförteckningen anger 14 uttag i källaren",
+    "refs": [
+     {
+      "d": "D2",
+      "p": 1,
+      "line": 8,
+      "endLine": 8,
+      "q": "A3: Uttag i källaren"
+     },
+     {
+      "d": "D2",
+      "p": 1,
+      "line": 9,
+      "endLine": 9,
+      "q": "B3: 14"
+     }
+    ]
+   },
+   {
+    "cat": "arbete",
+    "text": "Montera 5 strålkastare på gården",
+    "refs": [
+     {
+      "d": "D5",
+      "p": 1,
+      "line": 2,
+      "endLine": 2,
+      "q": "Montera 5 strålkastare på gården"
+     }
+    ]
+   },
+   {
+    "cat": "arbete",
+    "text": "Strålkastarna tänds med skymningsrelä",
+    "refs": [
+     {
+      "d": "D5",
+      "p": 1,
+      "line": 3,
+      "endLine": 3,
+      "q": "Tänds med skymningsrelä"
+     }
+    ]
+   }
+  ],
+  "sidor": [
+   {
+    "d": "D1",
+    "p": 1,
+    "summary": "Arbeten i källare, trapphus och undercentral",
+    "bild": false,
+    "form": false
+   },
+   {
+    "d": "D1",
+    "p": 2,
+    "summary": "Villkor och garage",
+    "bild": false,
+    "form": false
+   },
+   {
+    "d": "D2",
+    "p": 1,
+    "summary": "Kabel och uttag med antal",
+    "bild": false,
+    "form": false
+   },
+   {
+    "d": "D3",
+    "p": 1,
+    "summary": "Belysning i trapphuset, plan 1",
+    "bild": true,
+    "form": false
+   },
+   {
+    "d": "D5",
+    "p": 1,
+    "summary": "Belysning på gården",
+    "bild": true,
+    "form": false
+   }
+  ],
+  "tallies": [
+   {
+    "what": "Uttag i källaren",
+    "n": 12,
+    "how": "Angivet",
+    "src": {
+     "d": "D1",
+     "p": 1,
+     "line": 3,
+     "endLine": 3,
+     "q": "Montera 12 uttag i källaren."
+    },
+    "refs": [],
+    "guide": null
+   },
+   {
+    "what": "Kabel i garage",
+    "n": 240,
+    "how": "Angivet",
+    "src": {
+     "d": "D2",
+     "p": 1,
+     "line": 6,
+     "endLine": 6,
+     "q": "B2: 240"
+    },
+    "refs": [],
+    "guide": null
+   },
+   {
+    "what": "Strålkastare på gården",
+    "n": 5,
+    "how": "Angivet",
+    "src": {
+     "d": "D5",
+     "p": 1,
+     "line": 2,
+     "endLine": 2,
+     "q": "Montera 5 strålkastare på gården"
+    },
+    "refs": [],
+    "guide": null
+   }
+  ]
+ },
+ "frame": {
+  "meta": {
+   "name": "Kv Granen",
+   "client": "Exempelbolaget AB",
+   "kind": "Elinstallation",
+   "deadline": "2027-02-15",
+   "contract": "Totalentreprenad",
+   "role": "Underentreprenör",
+   "kpi": {
+    "label": "poster",
+    "count": 6
+   }
+  },
+  "overview": {
+   "scopeIn": [
+    "Kraft och belysning"
+   ],
+   "scopeOut": [
+    "Byggström"
+   ],
+   "lead": "Elinstallation i källare, trapphus och garage."
+  },
+  "crew": {
+   "mont": 2,
+   "hoursPerWeek": 40
+  },
+  "sections": [
+   {
+    "k": "1",
+    "name": "Kraft"
+   },
+   {
+    "k": "2",
+    "name": "Belysning"
+   },
+   {
+    "k": "3",
+    "name": "Ventilation"
+   }
+  ],
+  "tables": [],
+  "fill": [],
+  "outline": [
+   {
+    "nr": "1.1",
+    "sec": "1",
+    "name": "Uttag i källaren",
+    "krav": [
+     "K1",
+     "K8"
+    ]
+   },
+   {
+    "nr": "1.2",
+    "sec": "1",
+    "name": "Installationskabel i garage",
+    "krav": [
+     "K7"
+    ]
+   },
+   {
+    "nr": "1.3",
+    "sec": "1",
+    "name": "Dosor för laddplatser",
+    "krav": [
+     "K6"
+    ]
+   },
+   {
+    "nr": "2.1",
+    "sec": "2",
+    "name": "Armatur A1 i trapphuset",
+    "krav": [
+     "K2"
+    ]
+   },
+   {
+    "nr": "2.2",
+    "sec": "2",
+    "name": "Strålkastare på gården",
+    "krav": [
+     "K9",
+     "K10"
+    ]
+   },
+   {
+    "nr": "3.1",
+    "sec": "3",
+    "name": "Anslutning av fläktaggregat",
+    "krav": [
+     "K3"
+    ]
+   }
+  ],
+  "aside": [
+   {
+    "id": "K4",
+    "why": "Byggentreprenören ordnar byggströmmen."
+   },
+   {
+    "id": "K5",
+    "why": "Villkor för anbudet."
+   }
+  ],
+  "pages": {
+   "all": [],
+   "sections": [
+    {
+     "k": "1",
+     "pages": [
+      {
+       "d": "D1",
+       "p": [
+        1,
+        2
+       ]
+      },
+      {
+       "d": "D2",
+       "p": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "k": "2",
+     "pages": [
+      {
+       "d": "D1",
+       "p": [
+        1
+       ]
+      },
+      {
+       "d": "D3",
+       "p": [
+        1
+       ]
+      },
+      {
+       "d": "D5",
+       "p": [
+        1
+       ]
+      }
+     ]
+    },
+    {
+     "k": "3",
+     "pages": [
+      {
+       "d": "D1",
+       "p": [
+        1
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "posts": {
+  "1": {
+   "posts": [
+    {
+     "nr": "1.1",
+     "sec": "1",
+     "name": "Uttag i källaren",
+     "krav": [
+      "K1",
+      "K8"
+     ],
+     "q": 12,
+     "unit": "st",
+     "t": 0.5,
+     "lvl": "B",
+     "refs": [
+      {
+       "d": "D1",
+       "p": 1,
+       "line": 3,
+       "endLine": 3,
+       "q": "Montera 12 uttag i källaren."
+      }
+     ]
+    },
+    {
+     "nr": "1.2",
+     "sec": "1",
+     "name": "Installationskabel i garage",
+     "krav": [
+      "K7"
+     ],
+     "q": 240,
+     "unit": "m",
+     "t": 0.05,
+     "lvl": "B",
+     "refs": [
+      {
+       "d": "D2",
+       "p": 1,
+       "line": 5,
+       "endLine": 5,
+       "q": "A2: Installationskabel i garage"
+      }
+     ],
+     "qtyRefs": [
+      {
+       "d": "D2",
+       "p": 1,
+       "line": 6,
+       "endLine": 6,
+       "q": "B2: 240"
+      }
+     ]
+    },
+    {
+     "nr": "1.3",
+     "sec": "1",
+     "name": "Dosor för laddplatser",
+     "krav": [
+      "K6"
+     ],
+     "q": 6,
+     "unit": "st",
+     "t": 0.5,
+     "lvl": "A",
+     "refs": [
+      {
+       "d": "D1",
+       "p": 2,
+       "line": 3,
+       "endLine": 3,
+       "q": "Sätt dosor för kommande laddplatser i garaget."
+      }
+     ],
+     "basis": "Garagets antal platser framgår inte.",
+     "estimate": {
+      "q": 6,
+      "lo": 4,
+      "hi": 10,
+      "basis": "Garaget rymmer ungefär så många platser."
+     }
+    }
+   ],
+   "products": [
+    {
+     "id": "P1",
+     "code": "",
+     "name": "Uttag",
+     "q": 12,
+     "unit": "st",
+     "lvl": "B",
+     "materialIds": [],
+     "refs": [
+      {
+       "d": "D1",
+       "p": 1,
+       "line": 3,
+       "endLine": 3,
+       "q": "Montera 12 uttag i källaren."
+      }
+     ],
+     "posts": [
+      "1.1"
+     ]
+    },
+    {
+     "id": "P2",
+     "code": "",
+     "name": "Installationskabel",
+     "q": 240,
+     "unit": "m",
+     "lvl": "B",
+     "materialIds": [
+      "K7"
+     ],
+     "refs": [
+      {
+       "d": "D2",
+       "p": 1,
+       "line": 5,
+       "endLine": 5,
+       "q": "A2: Installationskabel i garage"
+      },
+      {
+       "d": "D2",
+       "p": 1,
+       "line": 6,
+       "endLine": 6,
+       "q": "B2: 240"
+      }
+     ],
+     "posts": [
+      "1.2"
+     ]
+    }
+   ],
+   "tallies": [
+    {
+     "what": "Uttag i källaren",
+     "n": 12,
+     "how": "Angivet",
+     "src": {
+      "d": "D1",
+      "p": 1,
+      "line": 3,
+      "endLine": 3,
+      "q": "Montera 12 uttag i källaren."
+     },
+     "refs": [],
+     "posts": [
+      "1.1"
+     ],
+     "guide": null
+    },
+    {
+     "what": "Kabel i garage",
+     "n": 240,
+     "how": "Angivet",
+     "src": {
+      "d": "D2",
+      "p": 1,
+      "line": 6,
+      "endLine": 6,
+      "q": "B2: 240"
+     },
+     "refs": [],
+     "posts": [
+      "1.2"
+     ],
+     "guide": null
+    }
+   ]
+  },
+  "2": {
+   "posts": [
+    {
+     "nr": "2.1",
+     "sec": "2",
+     "name": "Armatur A1 i trapphuset",
+     "krav": [
+      "K2"
+     ],
+     "q": 3,
+     "unit": "st",
+     "t": 0.5,
+     "lvl": "R",
+     "refs": [
+      {
+       "d": "D1",
+       "p": 1,
+       "line": 4,
+       "endLine": 4,
+       "q": "Montera armaturer A1 i trapphuset enligt ritning E-10."
+      },
+      {
+       "d": "D3",
+       "p": 1,
+       "line": 1,
+       "endLine": 1,
+       "q": "Kv Granen, ritning E-10, belysning plan 1"
+      }
+     ]
+    },
+    {
+     "nr": "2.2",
+     "sec": "2",
+     "name": "Strålkastare på gården",
+     "krav": [
+      "K9",
+      "K10"
+     ],
+     "q": 5,
+     "unit": "st",
+     "t": 1,
+     "lvl": "B",
+     "refs": [
+      {
+       "d": "D5",
+       "p": 1,
+       "line": 2,
+       "endLine": 2,
+       "q": "Montera 5 strålkastare på gården"
+      }
+     ]
+    }
+   ],
+   "products": [
+    {
+     "id": "P1",
+     "code": "A1",
+     "name": "Armatur för trapphus",
+     "q": 4,
+     "unit": "st",
+     "lvl": "R",
+     "materialIds": [],
+     "refs": [
+      {
+       "d": "D1",
+       "p": 1,
+       "line": 4,
+       "endLine": 4,
+       "q": "Montera armaturer A1 i trapphuset enligt ritning E-10."
+      }
+     ],
+     "posts": [
+      "2.1"
+     ],
+     "maker": "Exempel Ljus"
+    },
+    {
+     "id": "P2",
+     "code": "",
+     "name": "Strålkastare",
+     "q": 5,
+     "unit": "st",
+     "lvl": "B",
+     "materialIds": [],
+     "refs": [
+      {
+       "d": "D5",
+       "p": 1,
+       "line": 2,
+       "endLine": 2,
+       "q": "Montera 5 strålkastare på gården"
+      }
+     ],
+     "posts": [
+      "2.2"
+     ]
+    }
+   ],
+   "tallies": [
+    {
+     "what": "Strålkastare på gården",
+     "n": 5,
+     "how": "Angivet",
+     "src": {
+      "d": "D5",
+      "p": 1,
+      "line": 2,
+      "endLine": 2,
+      "q": "Montera 5 strålkastare på gården"
+     },
+     "refs": [],
+     "posts": [
+      "2.2"
+     ],
+     "guide": null
+    }
+   ]
+  },
+  "3": {
+   "posts": [
+    {
+     "nr": "3.1",
+     "sec": "3",
+     "name": "Anslutning av fläktaggregat",
+     "krav": [
+      "K3"
+     ],
+     "q": null,
+     "unit": "st",
+     "t": 2,
+     "lvl": "SM",
+     "refs": [
+      {
+       "d": "D1",
+       "p": 1,
+       "line": 5,
+       "endLine": 5,
+       "q": "Anslut fläktaggregat i undercentralen."
+      }
+     ]
+    }
+   ],
+   "products": [],
+   "tallies": []
+  }
+ },
+ "review": {
+  "flags": [
+   {
+    "id": "F1",
+    "kind": "saknas",
+    "title": "Ritning över undercentralen saknas",
+    "desc": "Beskrivningen anger inget antal fläktaggregat.",
+    "posts": [
+     "3.1"
+    ],
+    "refs": [
+     {
+      "d": "D1",
+      "p": 1,
+      "line": 5,
+      "endLine": 5,
+      "q": "Anslut fläktaggregat i undercentralen."
+     }
+    ]
+   },
+   {
+    "id": "F2",
+    "kind": "motstrid",
+    "title": "Antalet uttag skiljer sig",
+    "desc": "Beskrivningen anger 12 uttag och mängdförteckningen 14.",
+    "posts": [
+     "1.1"
+    ],
+    "refs": [
+     {
+      "d": "D1",
+      "p": 1,
+      "line": 3,
+      "endLine": 3,
+      "q": "Montera 12 uttag i källaren."
+     },
+     {
+      "d": "D2",
+      "p": 1,
+      "line": 9,
+      "endLine": 9,
+      "q": "B3: 14"
+     }
+    ]
+   }
+  ],
+  "checklist": [
+   {
+    "id": "C1",
+    "label": "Uttag",
+    "state": "med",
+    "posts": [
+     "1.1"
+    ],
+    "refs": [
+     {
+      "d": "D1",
+      "p": 1,
+      "line": 3,
+      "endLine": 3,
+      "q": "Montera 12 uttag i källaren."
+     }
+    ]
+   }
+  ]
+ }
+}

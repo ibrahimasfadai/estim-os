@@ -1,22 +1,21 @@
 // Sök (map §20), from the header on every screen and ⌘K. It searches the open project, or on a screen without one
-// the newest project of the list, and loads what it reads itself: a run this browser keeps gives its lines files, a
-// private reading the quotes of its final citations and the server's figures.
+// the newest project of the list, and loads what it reads itself: the quotes of the final citations and the server's
+// figures.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocation, useNavigate } from 'react-router'
 import { Search as SearchIcon } from 'lucide-react'
-import type { LinesFile, ProjectBundle, ProjectId } from '../types/bundle'
+import type { ProjectBundle, ProjectId } from '../types/bundle'
 import type { Review } from '../types/review'
-import { api, loadBundle, loadManifest, runPath } from '../projects'
-import { showPanel, useProj, useStore } from '../state/store'
+import { api, loadBundle, runPath } from '../projects'
+import { showPanel, useStore } from '../state/store'
 import { useNamedBundle } from '../app/data'
 import { doneRun, useReadingOf, useReadings } from '../app/readings'
 import { useShellUi } from '../app/ui'
 import { where } from '../app/nav'
-import { computeCalc, reviewCalc } from '../lib/calc'
+import { reviewCalc } from '../lib/calc'
 import { fmtH, fmtNum } from '../lib/format'
-import { coverage, cut, linesCorpus, normQ, quotesCorpus, search, type Corpus, type Cut, type Results } from '../lib/search'
-import { loadLines } from '../viewers/data'
+import { coverage, cut, normQ, quotesCorpus, search, type Corpus, type Cut, type Results } from '../lib/search'
 import { LevelChip } from '../ui/LevelChip'
 import { uncountedPost } from '../lib/truth'
 import { StatusGlyph } from '../ui/StatusGlyph'
@@ -45,7 +44,7 @@ export function SearchModal() {
   return createPortal(<Dialog key={pid ?? '-'} pid={pid} />, document.body)
 }
 
-type Searched = { b: ProjectBundle; corpus: Corpus; review: Review | null }
+type Searched = { b: ProjectBundle; corpus: Corpus; review: Review }
 
 /** What the search reads in one project: null while it loads, 'failed' when a part of it could not be fetched. */
 function useSearched(pid: ProjectId | null, attempt: number): Searched | 'failed' | null {
@@ -55,22 +54,12 @@ function useSearched(pid: ProjectId | null, attempt: number): Searched | 'failed
     if (!pid) return
     let live = true
     setFound(null)
-    const linesOf = async (d: string): Promise<LinesFile> => {
-      const f = await loadLines(pid, d)
-      if (!f) throw new Error(`no lines for ${d}`)
-      return f
-    }
     const text = async (b: ProjectBundle): Promise<Searched> => {
-      if (run) {
-        const r = await api(runPath(pid, run) + '/review', { signal: AbortSignal.timeout(15_000) })
-        if (!r.ok) throw new Error(`${r.status}`)
-        const review = (await r.json()) as Review
-        return { b: reviewed(b, review), corpus: quotesCorpus(review.sources), review }
-      }
-      const m = await loadManifest(pid)
-      const files: Record<string, LinesFile> = {}
-      await Promise.all(Object.entries(m.docs).filter(([, d]) => d.lines).map(async ([d]) => { files[d] = await linesOf(d) }))
-      return { b, corpus: linesCorpus(b, files), review: null }
+      if (!run) throw new Error('no finished reading')
+      const r = await api(runPath(pid, run) + '/review', { signal: AbortSignal.timeout(15_000) })
+      if (!r.ok) throw new Error(`${r.status}`)
+      const review = (await r.json()) as Review
+      return { b: reviewed(b, review), corpus: quotesCorpus(review.sources), review }
     }
     loadBundle(pid).then(text).then((x) => { if (live) setFound(x) }, () => { if (live) setFound('failed') })
     return () => { live = false }
@@ -96,11 +85,10 @@ function Dialog({ pid }: { pid: ProjectId | null }) {
   const [attempt, setAttempt] = useState(0)
   const got = useSearched(pid, attempt)
   const data = got === 'failed' ? null : got
-  const st = useProj(pid ?? '')
   const b = data?.b ?? null
 
   useEffect(() => { input.current?.select() }, [])
-  const calc = useMemo(() => (data ? (data.review ? reviewCalc(data.b, data.review) : computeCalc(data.b, st)) : null), [data, st])
+  const calc = useMemo(() => (data ? reviewCalc(data.b, data.review) : null), [data])
   const tries = b?.search.suggest ?? []
   const res: Results | null = useMemo(() => (data ? search(data.b, q, data.corpus) : pid ? null : NONE), [data, q, pid])
 
@@ -115,9 +103,8 @@ function Dialog({ pid }: { pid: ProjectId | null }) {
       if (loc.pathname === `/p/${pid}/underlag`) requestOpen(hit, null)
       else nav(...underlagLink(pid!, data!.b, loc, hit, null))
     } }))
-    // on a private reading Frågor och risker opens with the panel on the item (map §20); a run this browser keeps has
-    // no such tab (app/nav.ts)
-    res.asks.forEach((x) => rows.push({ key: x.sel, go: () => go(data?.review ? 'fragor' : x.sel.startsWith('k:') ? 'krav' : 'underlag', x.sel) }))
+    // Frågor och risker opens with the panel on the item (map §20)
+    res.asks.forEach((x) => rows.push({ key: x.sel, go: () => go('fragor', x.sel) }))
   }
   const idxOf = (key: string) => rows.findIndex((r) => r.key === key)
   const active = picked ?? Math.max(0, rows.findIndex((r) => r.key.startsWith('l:')))

@@ -1,19 +1,15 @@
 // Owner: U2. Moment: one post row (Main.dc.html tabKalk 622–633). The row is a button: it selects the post, and the
 // Källpanel shows it with its quantity field (Kallpanel/Quantity.tsx).
 import type { CSSProperties } from 'react'
-import { FileText, MessageSquare } from 'lucide-react'
+import { FileText } from 'lucide-react'
 import { useProject } from '../../context'
 import { refLabel } from '../../../lib/refs'
 import type { Post, Ref } from '../../../types/bundle'
 import type { PostCalc } from '../../../types/calc'
 import { fmtNum, fmtT } from '../../../lib/format'
-import { setOverride } from '../../../state/store'
 import { LevelChip } from '../../../ui/LevelChip'
 import { byColleague, noSourceText, uncountedPost, unknownQty } from '../../../lib/truth'
 import { fmtH1, fmtQ } from './ov-shared'
-import { NumInput } from './mo-input'
-import { useGuides } from '../../../viewers/data'
-import { GuideMark } from './an-ui'
 import { useMe } from '../../../app/me'
 
 export const GRID = '36px minmax(0,1fr) 96px 66px 116px'
@@ -31,8 +27,7 @@ export function formulaText(p: Post, c: PostCalc): string {
   const approx = c.lvl === 'SM' ? '≈ ' : ''
   const tail = c.lvl === 'SM' ? ', utanför kalkylen' : ''
   if (p.unit === 'h' && c.t === 1) return `${approx}${fmtH1(c.q)} h${tail}`
-  const pre = c.qSrc === 'formula' && p.formula?.label ? `${p.formula.label} = ` : ''
-  return `${approx}${pre}${qUnit(c.q, p.unit)} × ${fmtT(c.t)} h = ${fmtH1(c.hRaw)} h${tail}`
+  return `${approx}${qUnit(c.q, p.unit)} × ${fmtT(c.t)} h = ${fmtH1(c.hRaw)} h${tail}`
 }
 
 export function useRefText() {
@@ -42,12 +37,10 @@ export function useRefText() {
 
 /** `selected` while the Källpanel shows the post. */
 export function PostRow({ p, selected }: { p: Post; selected: boolean }) {
-  const { id, calc, st, select, edits, review } = useProject()
+  const { calc, select, review } = useProject()
   const me = useMe((s) => s.me?.email)
   const refText = useRefText()
   const c = calc.posts[p.nr]
-  const note = st.notes?.[p.nr]
-  const guide = useGuides(id)?.posts[p.nr]?.[0]
   if (!c) return null
   const choose = () => select('p:' + p.nr)
   const unknown = unknownQty(c)
@@ -73,20 +66,9 @@ export function PostRow({ p, selected }: { p: Post; selected: boolean }) {
               {noSrc && <span data-testid={`nosrc-${p.nr}`} style={{ fontSize: 12, color: 'var(--ink-2)' }}>{noSrc}</span>}
             </span>
           )}
-          {note && (
-            <span data-testid={`note-row-${p.nr}`} style={{ display: 'flex', alignItems: 'baseline', gap: 6, marginTop: 4, fontSize: 12.5, lineHeight: 1.45 }}>
-              <MessageSquare size={12} strokeWidth={1.6} style={{ flex: 'none', position: 'relative', top: 1 }} />
-              <span style={{ minWidth: 0, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{note}</span>
-            </span>
-          )}
         </span>
         <span className="num" style={{ textAlign: 'right', fontSize: 13.5, lineHeight: '19px' }}>
-          {p.pctOf
-            ? (p.editableRate && edits === 'all'
-              ? <NumInput value={Math.round(c.t * 1000) / 10} format={(v) => fmtNum(v, Number.isInteger(v) ? 0 : 1)} width={42} suffix="%" testId={`rate-${p.nr}`} label={`Andel för ${p.nr}`}
-                  onCommit={(v) => setOverride(id, p.nr, { t: v == null ? undefined : v / 100 })} style={{ height: 28, marginTop: -5 }} />
-              : `${fmtRate(c.t)} %`)
-            : <>{guide && c.q != null && !c.qOverridden && !unknown && <><GuideMark sel={'p:' + p.nr} why={guide} /> </>}{qtyTxt} <span style={{ color: 'var(--ink-2)', fontSize: 13 }}>{p.unit}</span></>}
+          {p.pctOf ? `${fmtRate(c.t)} %` : <>{qtyTxt} <span style={{ color: 'var(--ink-2)', fontSize: 13 }}>{p.unit}</span></>}
         </span>
         <span className="num" style={{ textAlign: 'right', fontSize: 13.5, lineHeight: '19px', fontWeight: 500, color: c.inTotal ? 'var(--ink)' : 'var(--ink-2)' }}>{hoursTxt}</span>
         <span style={{ display: 'flex', minHeight: 19, alignItems: 'center', paddingLeft: 6 }}>{!uncountedPost(p) && <LevelChip lvl={c.lvl} q={c.q} colleague={byColleague(review, p.nr, me)} />}</span>

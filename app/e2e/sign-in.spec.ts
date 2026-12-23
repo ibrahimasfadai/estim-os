@@ -69,5 +69,5 @@ test('the app\'s own files, which anyone gets without logging in, hold no projec
     expect(text, file).not.toMatch(/addedAt["']?:\s*["'`]\d{4}-/)
     for (const [name] of text.matchAll(/[\w.-]+-[\w-]{8}\.js/g)) files.add(`/assets/${name}`)
   }
-  expect(files.size).toBeGreaterThan(2)   // the page, its script and the one that writes Excel files
+  expect(files.size).toBeGreaterThan(1)   // the page and its script
 })

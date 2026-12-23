@@ -11,7 +11,7 @@ export interface Opened { back?: Back; hit?: Ref }
 /** The page Underlag shows. */
 export interface FileAt { d: string; p: number }
 
-const TAB: Record<string, string> = { oversikt: 'Översikt', krav: 'Leveranskrav', moment: 'Kalkyl', mangder: 'Mängdunderlag', anbud: 'Anbud' }
+const TAB: Record<string, string> = { oversikt: 'Översikt', krav: 'Leveranskrav', moment: 'Kalkyl', mangder: 'Mängdunderlag' }
 
 /** The tab a link was followed from, and what was open on it when the reference design names it. Inköp has no name
  * there. */

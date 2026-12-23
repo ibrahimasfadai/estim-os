@@ -1,6 +1,7 @@
 /** An invented project for the tests that draw a whole one: files of each kind, a post of each level, two shares, the
  * questions and notes Frågor och risker lists, and a tender form with a sum in it. */
 import type { Doc, Post, ProjectBundle, Rect, Ref } from '../types/bundle'
+import type { Cited, Review, ReviewPost } from '../types/review'
 
 const doc = (id: string, name: string, short: string, group: string, pages: number, o: Partial<Doc> = {}): Doc => ({
   id, name, short, group, type: '', file: `${name}.pdf`, kind: 'pdf', view: 'page', relevant: true,
@@ -85,4 +86,25 @@ export function withCounts(posts: Record<string, { taken: boolean; labels: Recor
   ])
   const table = { id: 'drawing-counts', title: 'Räknat ur ritning', cols: [], rows: rows.map((r, i) => ({ id: String(i + 1), ...r })) }
   return { ...invented, tables: [...invented.tables, table] }
+}
+
+/** A citation of a page, which the server keeps the picture of. */
+export const cited = ({ d, p, q = '' }: Ref): Cited => ({ d, p, q, line: 0, endLine: 0, name: `${d}-${p}.webp`, boxes: [], ar: 1.414, ocr: false })
+/** The server's answer for b as an editor gets it, with the quantities in `set` corrected (api/review.py, calculate): the
+ * shares are worked out last, a post with no quantity waits for one, and each page b cites is kept. */
+export function answered(b: ProjectBundle, set: Record<string, number> = {}): Review {
+  const done: Record<string, ReviewPost> = {}
+  const sum = (ps: ReviewPost[]) => ps.reduce((a, p) => a + p.h, 0)
+  for (const p of [...b.posts].sort((x, y) => Number(x.unit === '%') - Number(y.unit === '%'))) {
+    const included = !p.outside && p.lvl !== 'EXT', corrected = p.nr in set, share = p.unit === '%'
+    const q = share ? sum(Object.values(done).filter((x) => p.pctOf?.secs?.includes(x.sec) || p.pctOf?.posts?.includes(x.nr))) : corrected ? set[p.nr] : p.q
+    const counts = included && (corrected || (p.lvl !== 'SP' && p.lvl !== 'SM'))
+    done[p.nr] = { ...p, q, h: counts ? (q ?? 0) * p.t : 0, included, corrected, whole: p.unit === 'st', original: p.q, missing: included && !share && (p.lvl === 'SM' || !p.q) }
+  }
+  const posts = b.posts.map((p) => done[p.nr])
+  const refs = [...b.posts.flatMap((p) => [...p.refs, ...(p.qtyRefs ?? [])]), ...[...b.flags, ...b.krav, ...b.products, ...b.tables.flatMap((t) => t.rows)].flatMap((x) => x.refs ?? [])]
+  return {
+    role: 'editor', revision: 'r1', approved: false, attempt: 'a1', blocked: posts.filter((p) => p.missing && !p.corrected).map((p) => p.nr), hours: sum(posts), posts,
+    products: b.products, sources: refs.map(cited), history: [], name: b.meta.name, krav: b.krav, flags: b.flags, checklist: b.checklist,
+  }
 }

@@ -1,7 +1,6 @@
 // Komplettera: what holds a private reading's download back, each item settled where it is listed. Only
 // a quantity the reading did not give holds it back (api/review.py); requirements without a post block nothing and get
 // one link to Leveranskrav.
-import { Navigate } from 'react-router'
 import { useProject } from '../context'
 import { kravKey } from '../../lib/truth'
 import { MAIN } from './parts/an-ui'
@@ -35,9 +34,8 @@ function Group({ title, badge, children }: { title: string; badge: string; child
 }
 
 export default function Komplettera() {
-  const { id, b, review, edits, correct } = useProject()
+  const { b, review, edits, correct } = useProject()
   const goTab = useGoTab()
-  if (!review) return <Navigate to={`/p/${id}/oversikt`} replace />
   const open = new Set(review.blocked)
   const posts = review.posts.filter((p) => p.missing).sort((x, y) => Number(!open.has(x.nr)) - Number(!open.has(y.nr)))
   const left = posts.filter((p) => open.has(p.nr)).length
@@ -69,7 +67,7 @@ export default function Komplettera() {
                   </span>
                   {done && p.q != null && <span className="num" style={{ display: 'block', ...SUB }}>Ifylld {fmtQ(p.q)} {p.unit}</span>}
                 </span>
-                {!done && edits !== 'none' && (
+                {!done && edits && (
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flex: 'none' }}>
                     <NumInput value={null} format={fmtQ} placeholder="Saknas" label={`Mängd för ${p.name}`} testId={`komp-q-${p.nr}`} width={96} style={{ height: 34 }}
                       onCommit={(q) => correct(p.nr, q)} />

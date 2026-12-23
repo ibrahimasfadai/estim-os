@@ -48,50 +48,11 @@ patterns = ['/serie/i']
 
 [[format]]
 file = "app/src/app/upload.ts"
-reason = "File paths and names: spots hidden system files and a leading slash, and makes a slug the API takes from a folder's name."
+reason = "File paths and names: spots hidden system files and a leading slash."
 patterns = [
   '/^(thumbs\.db|desktop\.ini)$/i',
   '/^\//',
-  '/[̀-ͯ]/g',
-  '/[^a-z0-9]+/g',
-  '/^-+|-+$/g',
 ]
-
-[[format]]
-file = "app/src/export/model.ts"
-reason = "Parses and formats typed numbers (spaces, comma decimals, thousand groups) and makes a file name safe."
-patterns = [
-  '/[\s  ]/g',
-  '/^(-?)(\d*)(,(\d*))?$/',
-  '/^0+(?=\d)/',
-  '/\B(?=(\d{3})+(?!\d))/g',
-  '/[\\/:*?"<>|]+/g',
-  '/\s+/g',
-]
-
-[[format]]
-file = "app/src/lib/marks.ts"
-reason = "Splits a quote on a drawing into its words at white space, so each word is compared as an identical string with the labels intake found; the label a line counts is the one the reading quoted."
-patterns = ['/\s+/']
-
-[[format]]
-file = "app/src/lib/calc.ts"
-reason = "The formula parser: operator signs, whitespace, numbers, names and q_ variable ids."
-patterns = [
-  '/×/g',
-  '/÷/g',
-  '/−/g',
-  '/\s/',
-  '/^\d+(?:[.,]\d+)?/',
-  '/^[A-Za-z_åäöÅÄÖ][\wåäöÅÄÖ.]*/',
-  '/^q_/',
-  '/_/g',
-]
-
-[[format]]
-file = "app/src/lib/docnames.ts"
-reason = "Splits a text into words, runs of letters and digits, to find the reading's own code for a document (D4) and to see whether the tender's page text prints that code as a word too. It reads the tender for a token, not for meaning; a text that holds a code the tender prints is left as it is."
-patterns = ['/[\p{L}\p{N}]+/gu']
 
 [[format]]
 file = "app/src/lib/format.ts"
@@ -100,16 +61,12 @@ patterns = ['/\B(?=(\d{3})+(?!\d))/g']
 
 [[format]]
 file = "app/src/lib/refs.ts"
-reason = "Matches pipeline/check.py on whitespace, punctuation, numeric boundaries and words broken across lines, and finds where the words of a quote start and end."
+reason = "Compares a text with a quote whatever their whitespace, quote marks and dashes, and finds where the words of the quote start and end."
 patterns = [
   '/­/g',
   '''/[“”"'‘’]/g''',
   '/[–—]/g',
   '/\s+/g',
-  '/\p{L}-$/u',
-  '/^\p{L}/u',
-  '/[\u{10D40}-\u{10D49}\u{116D0}-\u{116E3}\u{11BF0}-\u{11BF9}\u{11DE0}-\u{11DE9}\u{16130}-\u{16139}\u{16D70}-\u{16D79}\u{1CCF0}-\u{1CCF9}\u{1E5F1}-\u{1E5FA}]/gu',
-  '/(?:(?<![\p{L}\p{N}_])\p{Nd}{1,3}(?:[ \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000\ufeff]+\p{Nd}{3}(?!\p{Nd}))+|\p{Nd}+)(?:\n?[.,]\n?\p{Nd}+)*/gu',
   '/[\p{L}\p{N}]+|[^\p{L}\p{N}]+/gu',
 ]
 
@@ -117,23 +74,6 @@ patterns = [
 file = "app/src/lib/search.ts"
 reason = "Collapses whitespace in a search query and in a quote it is matched against."
 patterns = ['/\s+/g']
-
-[[format]]
-file = "app/src/project/tabs/Anbud.tsx"
-reason = "Uses the number font for a value that starts with a digit or a minus."
-patterns = [
-  '/^[\d−-]/',
-]
-
-[[format]]
-file = "app/src/project/tabs/parts/an-input.tsx"
-reason = "Keeps a typed number to digits, one decimal comma and spaces, and the caret in place."
-patterns = [
-  '/[\d,]/',
-  '/\./g',
-  '/[^\d,\s\u00A0\u202F]/g',
-  '/,/g',
-]
 
 [[format]]
 file = "app/src/project/tabs/parts/ov-shared.tsx"
@@ -186,7 +126,7 @@ patterns = ['r"(?:(?<!\w)\d{1,3}(?:[ \u00a0\u1680\u2000-\u200a\u202f\u205f\u3000
 
 [[format]]
 file = "pipeline/check.py"
-reason = "Normalises whitespace, quote marks and dashes so a quote is found on its page, by the same rules as app/src/lib/refs.ts."
+reason = "Normalises whitespace, quote marks and dashes so a quote is found on its page."
 patterns = [
   'r"[\t\n\v\f\r    -     　﻿]+"',
   '''r"[“”\"'‘’]"''',

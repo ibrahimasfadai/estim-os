@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { EstimIcon } from '../ui/Brand'
 import { StatusGlyph } from '../ui/StatusGlyph'
-import { backTo, sessionChanged, type Me } from '../app/me'
+import { backTo, sessionChanged } from '../app/me'
 
 const send = (path: string, body: object) =>
   fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null)
@@ -32,14 +32,12 @@ export const StartupFailed = () => (
 const TOO_MANY = 'För många försök. Vänta 15 minuter.'
 const REFUSALS: Record<number, string> = { 401: 'Fel e-post eller lösenord.', 403: 'Kontot saknar åtkomst.', 429: TOO_MANY }
 const FAILED = 'Det gick inte att logga in. Försök igen.'
-const waitingLine = (n: number) => n === 1 ? '1 ändring är inte sparad.' : `${n} ändringar är inte sparade.`
 
 const label = { display: 'block', marginBottom: 14 } as const
 const caption = { display: 'block', marginBottom: 6, fontSize: 13, color: 'var(--ink-2)' } as const
 const link = { display: 'block', marginTop: 14, fontSize: 13, color: 'var(--ink)', textDecoration: 'underline', textUnderlineOffset: 3 } as const
 
-/** resume: the changes that wait in this tab after its session ended, and what to do with them once logged in again. */
-export default function LogIn({ resume }: { resume?: { waiting: number; apply: (me: Me) => Promise<void> } }) {
+export default function LogIn() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [invitation, setInvitation] = useState<{ code: string; refused: boolean } | null>(null)
@@ -65,15 +63,7 @@ export default function LogIn({ resume }: { resume?: { waiting: number; apply: (
     setBusy(true)
     const response = await send('/api/login', { email, password, invitation: invitation?.code || undefined })
     if (response?.ok) {
-      const me = await response.json() as Me
-      if (me.session) sessionChanged()
-      if (resume) {
-        try { await resume.apply(me) } catch {
-          setBusy(false)
-          setNote(FAILED)
-        }
-        return
-      }
+      sessionChanged()
       return location.replace(backTo(location.search))
     }
     setBusy(false)
@@ -94,13 +84,12 @@ export default function LogIn({ resume }: { resume?: { waiting: number; apply: (
     setNote(status === 202 ? `Mejlet är skickat till ${to}.` : status === 429 ? TOO_MANY : 'Det gick inte att skicka mejlet. Försök igen.')
   }
   const typed = (set: (v: string) => void) => (e: ChangeEvent<HTMLInputElement>) => { set(e.target.value); setNote('') }
-  const shown = note || (resume ? waitingLine(resume.waiting) : '')
   return (
     <Column>
       <Greeting />
       <form className="glass" onSubmit={submit} style={{ width: '100%', marginTop: 36, padding: '30px 32px 26px' }}>
-        {shown && <p role="alert" data-testid="sign-note" style={{ display: 'flex', alignItems: 'flex-start', gap: 8, margin: '0 0 18px', fontSize: 13, lineHeight: 1.5, color: 'var(--ink)' }}>
-          <span style={{ display: 'flex', marginTop: 5 }}><StatusGlyph kind="half" /></span>{shown}
+        {note && <p role="alert" data-testid="sign-note" style={{ display: 'flex', alignItems: 'flex-start', gap: 8, margin: '0 0 18px', fontSize: 13, lineHeight: 1.5, color: 'var(--ink)' }}>
+          <span style={{ display: 'flex', marginTop: 5 }}><StatusGlyph kind="half" /></span>{note}
         </p>}
         <label htmlFor="email" style={label}><span style={caption}>E-post</span>
           <input ref={mail} id="email" className="in" type="email" autoComplete="username" required value={email} onChange={typed(setEmail)} style={{ width: '100%', height: 40 }} />

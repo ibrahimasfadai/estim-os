@@ -7,37 +7,31 @@ import { create } from 'zustand'
 import type { Unfinished } from '../projects'
 import { useStore } from '../state/store'
 import { where } from './nav'
-import { pending, phaseOf, runState, type Phase } from './reading'
-import { pollReading, refreshProjects, useReadings } from './readings'
+import { pending, phaseOf, type Phase } from './reading'
+import { refreshProjects, useReadings } from './readings'
 
 /** The wait screen asks each second; this asks for the readings no screen shows, lightly. */
 const POLL = 10_000
-/** A reading no process reads and with no end, as for a moment after a deploy restarts the server, has ended once it
- * stays so this long: its process stopped before it could write how. */
-const GONE = 60_000
 /** The title index.html gives the tab. */
 const NORMAL = 'estim'
 
-/** `gone`: since when no process reads it and it has no end. */
-interface Watched { id: string; name: string; run: string; gone?: number }
+interface Watched { id: string; name: string }
 interface Told { id: string; name: string; phase: Phase }
 
-/** The readings seen running, at `now`, once the list changed: one that runs, is held for its bill, or has had no end
- * for less than GONE, stays; one that ended is told; a removed one is dropped; and one that runs now is added. A
- * finished project leaves the list for the store's `added`. */
-export function settle(watched: Watched[], list: Unfinished[], added: string[], now: number): { watched: Watched[]; ended: Told[] } {
+/** The readings seen running, once the list changed: one that runs or is held for its bill stays; one that ended is
+ * told; a removed one is dropped; and one that runs now is added. A finished project leaves the list for the store's
+ * `added`. */
+export function settle(watched: Watched[], list: Unfinished[], added: string[]): { watched: Watched[]; ended: Told[] } {
   const next: Watched[] = []
   const ended: Told[] = []
   for (const w of watched) {
     const entry = list.find((r) => r.id === w.id)
     const phase = entry ? phaseOf(entry.reading) : added.includes(w.id) ? 'done' : null
-    const gone = phase === 'gone' ? w.gone ?? now : undefined
     // a job held for its bill has not ended: it goes on by itself once the bill is settled (D37 b)
-    const held = phase === 'paused' && !!entry?.reading.job
-    if (entry && (pending(phase) || held || (gone !== undefined && now - gone < GONE))) next.push({ ...w, run: entry.run_id, gone })
+    if (pending(phase) || phase === 'paused') next.push(w)
     else if (phase) ended.push({ id: w.id, name: w.name, phase })
   }
-  for (const r of list) if (pending(phaseOf(r.reading)) && !next.some((w) => w.id === r.id)) next.push({ id: r.id, name: r.name, run: r.run_id })
+  for (const r of list) if (pending(phaseOf(r.reading)) && !next.some((w) => w.id === r.id)) next.push({ id: r.id, name: r.name })
   return { watched: next, ended }
 }
 
@@ -71,7 +65,7 @@ function watch(): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined
   let live = true
   const check = () => {
-    const now = settle(watched, useReadings.getState().list, useStore.getState().added, Date.now())
+    const now = settle(watched, useReadings.getState().list, useStore.getState().added)
     watched = now.watched
     for (const e of now.ended.filter((x) => !seen(x.id))) {
       useUnseen.setState((s) => ({ ended: [...s.ended.filter((x) => x.id !== e.id), e] }))
@@ -79,21 +73,7 @@ function watch(): () => void {
     if (watched.length && !timer) timer = setTimeout(poll, POLL)
   }
   const poll = async () => {
-    let refreshed = false
-    for (const w of watched) {
-      try {
-        if (useReadings.getState().list.some(r => r.id === w.id && r.reading.job)) {
-          if (!refreshed) {
-            refreshed = true
-            await refreshProjects()
-          }
-          continue
-        }
-        const s = await pollReading(w.id, w.run, () => live)
-        if (!live) return
-        if (s && phaseOf(runState(s)) === 'done') await refreshProjects()
-      } catch { /* the API is away for a moment: ask again at the next poll */ }
-    }
+    if (watched.length) await refreshProjects().catch(() => {}) // the API is away for a moment: ask again at the next poll
     timer = undefined
     if (live) check()
   }

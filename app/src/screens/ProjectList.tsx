@@ -1,21 +1,19 @@
 // Förfrågningar: every project, the ones being read or stopped first, each with its client, status, next step,
-// amount and tender date. In private mode the status is the bid status, which the filter pills sort by (map §3, D18 a).
+// amount and tender date. The status is the bid status, which the filter pills sort by (map §3, D18 a).
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { Search, Trash2 } from 'lucide-react'
-import { StatusGlyph } from '../ui/StatusGlyph'
 import { Confirm } from '../ui/Confirm'
 import { useStore } from '../state/store'
 import { useBundles } from '../app/data'
 import { opened, refreshProjects, useReadings } from '../app/readings'
-import { PHASE, pending, phaseOf } from '../app/reading'
+import { phaseOf } from '../app/reading'
 import { projectPath, type Openable } from '../app/nav'
 import { toast } from '../export/download'
-import { deleteProject, forgetLoaded, privateSession } from '../projects'
-import { dropProject } from '../state/sync'
+import { deleteProject, forgetLoaded } from '../projects'
 import { fmtDate } from '../lib/format'
 import type { ProjectId } from '../types/bundle'
-import { RESULT_STATUS, nextStep } from '../lib/truth'
+import { nextStep } from '../lib/truth'
 import { STATUS, TABS, UPLOAD_STEP, amountOf, bidStatus, bidStep, inTab, live, readingStep, resultStep, type Bid, type BidStatus, type Step } from '../app/bid'
 import { StatusDot } from '../app/Status'
 import { useShellUi } from '../app/ui'
@@ -57,7 +55,6 @@ export default function ProjectList() {
     setBusy(false)
     if (status === 409) return setWhy('Projektet läses just nu. Avbryt läsningen först, sedan kan du ta bort det.')
     if (status !== 204 && status !== 404) return setWhy('Det gick inte att ta bort projektet. Försök igen.')
-    dropProject(id)
     forgetLoaded(id)
     await refreshProjects().catch(() => {})
     removeProject(id)
@@ -80,17 +77,15 @@ export default function ProjectList() {
   // the list search, live on name, client and address; it leaves the pills' counts as they are (map §3)
   const q = lq.trim().toLocaleLowerCase('sv')
   const hit = (...texts: (string | undefined)[]) => !q || texts.some((t) => t?.toLocaleLowerCase('sv').includes(q))
-  const factsOf = (id: ProjectId) => delivered[id] ?? bundles[id]?.meta
   const nameOf = (id: ProjectId) => names[id] || bundles[id]?.meta.name || ''
-  // private mode: each row's bid status, for the pills' counts and the rows the picked pill shows
-  const priv = privateSession()
+  // each row's bid status, for the pills' counts and the rows the picked pill shows
   const done = (r: (typeof readings)[number]) => phaseOf(r.reading) === 'done'
-  const statuses: BidStatus[] = priv ? [...unsent.map(() => 'new' as const), ...readings.map((r) => bidStatus(bids[r.id], done(r))), ...added.map((id) => bidStatus(bids[id], true))] : []
-  const inPill = (s: BidStatus) => !priv || inTab(tab, s)
+  const statuses: BidStatus[] = [...unsent.map(() => 'new' as const), ...readings.map((r) => bidStatus(bids[r.id], done(r))), ...added.map((id) => bidStatus(bids[id], true))]
+  const inPill = (s: BidStatus) => inTab(tab, s)
   const shown = {
     unsent: unsent.filter((u) => inPill('new') && hit(u.name)),
     readings: readings.filter((r) => inPill(bidStatus(bids[r.id], done(r))) && hit(r.name)),
-    added: added.filter((id) => inPill(bidStatus(bids[id], true)) && hit(nameOf(id), factsOf(id)?.client, factsOf(id)?.place)),
+    added: added.filter((id) => inPill(bidStatus(bids[id], true)) && hit(nameOf(id), delivered[id]?.client, delivered[id]?.place)),
   }
   const none = !empty && !shown.unsent.length && !shown.readings.length && !shown.added.length
   const clear = () => { setLq(''); setTab('all') }
@@ -120,19 +115,17 @@ export default function ProjectList() {
   return (
     <div style={{ padding: '20px 28px 64px', width: '100%', display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-        {priv && (
-          <div role="tablist" aria-label="Filtrera på status" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            {TABS.map((t) => {
-              const on = tab === t.key
-              return (
-                <button key={t.key} className="b" role="tab" aria-selected={on} data-testid={`tab-${t.key}`} onClick={() => setTab(t.key)}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 34, padding: '0 14px', borderRadius: 999, fontSize: 13, whiteSpace: 'nowrap', ...(on ? { background: 'var(--primary)', color: '#fff' } : { color: 'var(--ink-2)', boxShadow: 'inset 0 0 0 1px var(--border)' }) }}>
-                  {t.label}<span className="num" style={{ fontSize: 12, color: on ? 'rgba(255,255,255,.7)' : '#9A99A3' }}>{statuses.filter((s) => inTab(t.key, s)).length}</span>
-                </button>
-              )
-            })}
-          </div>
-        )}
+        <div role="tablist" aria-label="Filtrera på status" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {TABS.map((t) => {
+            const on = tab === t.key
+            return (
+              <button key={t.key} className="b" role="tab" aria-selected={on} data-testid={`tab-${t.key}`} onClick={() => setTab(t.key)}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 34, padding: '0 14px', borderRadius: 999, fontSize: 13, whiteSpace: 'nowrap', ...(on ? { background: 'var(--primary)', color: '#fff' } : { color: 'var(--ink-2)', boxShadow: 'inset 0 0 0 1px var(--border)' }) }}>
+                {t.label}<span className="num" style={{ fontSize: 12, color: on ? 'rgba(255,255,255,.7)' : '#9A99A3' }}>{statuses.filter((s) => inTab(t.key, s)).length}</span>
+              </button>
+            )
+          })}
+        </div>
         <label style={{ position: 'relative', display: 'flex', alignItems: 'center', width: 250, maxWidth: '100%', marginLeft: 'auto' }}>
           <Search size={15} strokeWidth={1.6} style={{ position: 'absolute', left: 14, color: 'var(--ink-2)', pointerEvents: 'none' }} />
           <input className="in" data-testid="list-search" value={lq} onChange={(e) => setLq(e.target.value)} placeholder="Sök projekt eller kund" aria-label="Sök projekt eller kund"
@@ -147,7 +140,6 @@ export default function ProjectList() {
         {shown.unsent.map((u) => row(u, u.name, {}, word('new'), step(UPLOAD_STEP), trash(u.id, u.name, u.removable)))}
         {shown.readings.map((r) => {
           const phase = phaseOf(r.reading)
-          if (!priv) return row(r, r.name, {}, <><StatusGlyph kind={pending(phase) ? 'ring-dark' : 'ring'} />{PHASE[phase].short}</>, null, trash(r.id, r.name, r.removable))
           const bid = bids[r.id], s = bidStatus(bid, done(r))
           return row(r, r.name, {}, word(s), step(bid && !live(s) ? bidStep(bid) : readingStep(phase, opened(r.id, r.run_id))), trash(r.id, r.name, r.removable), bid)
         })}
@@ -156,9 +148,8 @@ export default function ProjectList() {
           const name = nameOf(id)
           const next = b && nextStep(b)
           const bid = bids[id], s = bidStatus(bid, true)
-          return row({ id }, name, factsOf(id),
-            priv ? word(s) : b && <><StatusGlyph kind="ring" />{RESULT_STATUS}</>,
-            step(bid && !live(s) ? bidStep(bid) : resultStep(next, !priv || opened(id, delivered[id]?.run_id))),
+          return row({ id }, name, delivered[id], word(s),
+            step(bid && !live(s) ? bidStep(bid) : resultStep(next, opened(id, delivered[id]?.run_id))),
             b ? trash(id, name || id, !!removable[id]) : <span />, bid)
         })}
         {empty && <div style={{ padding: '40px 22px', textAlign: 'center', fontSize: 14, color: 'var(--ink-2)' }}>Inga förfrågningar här ännu.</div>}

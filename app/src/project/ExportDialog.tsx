@@ -2,11 +2,7 @@
 // and buys in (reference design Main.dc.html 1307–1336). No system connects yet, and its row says so.
 import { useEffect, useState, type ReactNode } from 'react'
 import { doneRun, useCanEdit, useReadings } from '../app/readings'
-import { useStore } from '../state/store'
-import { runExport } from '../export'
 import { download, toast } from '../export/download'
-import { fileSafe } from '../export/model'
-import { purchaseCsv } from '../export/purchases'
 import { hasCalc, partialText } from '../lib/truth'
 import { api, runPath } from '../projects'
 import { useProject } from './context'
@@ -26,25 +22,15 @@ const APPS: { name: string; logo: ReactNode }[] = [
   { name: 'Projektportalen', logo: <PpMark /> },
   { name: 'Symbrio', logo: <SymMark /> },
 ]
-const CSV_TOLD = 'Mängdlistan är nedladdad. Läs in den i Symbrio för att be grossisterna om pris.'
-
-/** What the server builds for a private reading: the Excel file, whose owner's download approves the version on
+/** What the server builds: the Excel file, whose owner's download approves the version on
  * screen, or the purchase list, which approves nothing. */
 const FILE = {
   export: { testid: 'export-xlsx', primary: true, ext: 'xlsx', told: undefined },
-  purchases: { testid: 'export-csv', primary: false, ext: 'csv', told: CSV_TOLD },
+  purchases: { testid: 'export-csv', primary: false, ext: 'csv', told: 'Mängdlistan är nedladdad. Läs in den i Symbrio för att be grossisterna om pris.' },
 } as const
 type Action = keyof typeof FILE
 
 const square = { width: 40, height: 40, display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 'none', borderRadius: 10, background: '#F3F2EF', color: 'var(--ink)' } as const
-
-function DownloadButton({ action, label, onClick, busy = false }: { action: Action; label: string; onClick: () => void; busy?: boolean }) {
-  return (
-    <button className={FILE[action].primary ? 'btnp' : 'btn'} data-testid={FILE[action].testid} onClick={onClick} disabled={busy} style={{ height: 36, padding: '0 14px', fontSize: 13, flex: 'none' }}>
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14" /></svg>{label}
-    </button>
-  )
-}
 
 function FileRow({ icon, title, ext, sub, children }: { icon: ReactNode; title: string; ext: string; sub: string; children: ReactNode }) {
   return (
@@ -59,16 +45,16 @@ function FileRow({ icon, title, ext, sub, children }: { icon: ReactNode; title: 
   )
 }
 
-/** A private reading's files come from the server. Anyone but the owner downloads only a version the owner approved
+/** A file from the server. Anyone but the owner downloads only a version the owner approved
  * that nobody changed since. While a post lacks its quantity, the Excel row leads to Komplettera instead and the
  * purchase list waits. */
-function ReviewDownload({ action, onClose }: { action: Action; onClose: () => void }) {
+function Download({ action, onClose }: { action: Action; onClose: () => void }) {
   const { id, review, reload, saved } = useProject()
   const run = useReadings((s) => doneRun(s, id))
   const goTab = useGoTab()
   const [busy, setBusy] = useState(false)
   const [got, setGot] = useState<string>()
-  if (!review || !run) return null
+  if (!run) return null
   const left = review.blocked.length
   if (left) return action === 'export' ? (
     <button className="b num" data-testid="export-open" onClick={() => { onClose(); goTab('komplettera') }} style={{ flex: 'none', fontSize: 13, color: 'var(--ink-2)', padding: '0 4px' }}>{left} att åtgärda →</button>
@@ -101,12 +87,15 @@ function ReviewDownload({ action, onClose }: { action: Action; onClose: () => vo
     }
   }
   const done = got === review.revision || (action === 'export' && review.role === 'owner' && review.approved)
-  return <DownloadButton action={action} label={done ? 'Nedladdad' : 'Ladda ner'} busy={busy} onClick={() => void take()} />
+  return (
+    <button className={FILE[action].primary ? 'btnp' : 'btn'} data-testid={FILE[action].testid} onClick={() => void take()} disabled={busy} style={{ height: 36, padding: '0 14px', fontSize: 13, flex: 'none' }}>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14" /></svg>{done ? 'Nedladdad' : 'Ladda ner'}
+    </button>
+  )
 }
 
 export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { id, b, calc, st, review } = useProject()
-  const patch = useStore((s) => s.patch)
+  const { id, b } = useProject()
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
@@ -114,15 +103,6 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
     return () => window.removeEventListener('keydown', onKey)
   }, [open, onClose])
   if (!useCanEdit(id) || !open) return null
-  const ex = st.ex ?? {}
-  const xlsx = async () => {
-    await runExport(b, calc)
-    patch(id, (s) => { s.ex = { ...s.ex, xl: true } })
-  }
-  const csv = () => {
-    download(purchaseCsv(b.products), `${fileSafe(b.meta.name)}.csv`, CSV_TOLD)
-    patch(id, (s) => { s.ex = { ...s.ex, csv: true } })
-  }
   return (
     <div style={{ position: 'fixed', inset: 0, zIndex: 90, display: 'flex', justifyContent: 'center', alignItems: 'flex-start', padding: '9vh 16px 16px' }}>
       <button className="b" onClick={onClose} aria-label="Stäng export" tabIndex={-1} style={{ position: 'fixed', inset: 0, background: 'rgba(24,24,27,.34)', cursor: 'default', animation: 'fadeIn .14s ease both' }} />
@@ -138,11 +118,11 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
             {partialText(b) && <p data-testid="export-outside" className="num" style={{ margin: '8px 0 0', fontSize: 13, color: 'var(--danger)' }}>{partialText(b)}</p>}
             <FileRow icon={<span style={{ ...square, background: 'none' }}><img src="/brand/export/excel.webp" alt="" style={{ display: 'block', width: 34, height: 'auto' }} /></span>}
               title="Kalkyl i Excel" ext="xlsx" sub="Moment, timmar och priser. Går att läsa in i Wikells.">
-              {review ? <ReviewDownload action="export" onClose={onClose} /> : <DownloadButton action="export" label={ex.xl ? 'Nedladdad' : 'Ladda ner'} onClick={() => void xlsx()} />}
+              <Download action="export" onClose={onClose} />
             </FileRow>
             <FileRow icon={<span style={square}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 4h14v16H5zM5 9h14M5 14h14M10 4v16" /></svg></span>}
               title="Mängdlista för inköp" ext="csv" sub={`${b.products.length} artiklar med E-nummer och mängd. Läses in i Symbrio som inköpsförfrågan.`}>
-              {review ? <ReviewDownload action="purchases" onClose={onClose} /> : <DownloadButton action="purchases" label={ex.csv ? 'Nedladdad' : 'Ladda ner'} onClick={csv} />}
+              <Download action="purchases" onClose={onClose} />
             </FileRow>
           </>}
           <div className="lbl" style={{ margin: '20px 0 8px' }}>Integrationer</div>

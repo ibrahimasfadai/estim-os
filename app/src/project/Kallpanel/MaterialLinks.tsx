@@ -8,20 +8,13 @@ function purchaseQuantity(p: Product) {
   return `${fmtQ(p.q)} ${p.unit} · ${origin(p.lvl, p.q)?.label}`
 }
 
-/** checks: the reading's internal checks may show, as on a run this browser keeps; a private reading shows none. */
-export function PurchaseFacts({ p, b, select, checks }: { p: Product; b: Pick<ProjectBundle, 'qualityReview' | 'flags'>; select: (sel: string) => void; checks: boolean }) {
+export function PurchaseFacts({ p, b }: { p: Product; b: Pick<ProjectBundle, 'qualityReview'> }) {
   if (!b.qualityReview) return null
   const e = p.estimate
   const range = p.lvl === 'A' && e && e.q === p.q && e.lo >= 0 && e.lo < e.hi && e.lo <= e.q && e.q <= e.hi && e.basis.trim()
-  // closing.review_quality copies the product's posts and appends a dash for each ID collision.
-  const key = 'supply-' + p.id
-  const supply = checks && p.posts.length > 0 && b.flags.find((f) => f.internal && f.id === key.padEnd(f.id.length, '-')
-    && f.posts.length === p.posts.length && f.posts.every((nr, i) => nr === p.posts[i]))
   return (
     <div style={{ marginTop: 10, fontSize: 13, lineHeight: 1.5 }}>
       <div className="num" data-testid="product-quantity">{purchaseQuantity(p)}</div>
-      {supply && <button className="b hov" type="button" data-testid="product-supply-review" onClick={() => select('f:' + supply.id)}
-        style={{ marginTop: 3, textAlign: 'left', textDecoration: 'underline', textUnderlineOffset: 3 }}>Kontrollera leveransansvaret →</button>}
       {range && <div data-testid="product-estimate">Antaget intervall {fmtQ(e.lo)}–{fmtQ(e.hi)} {p.unit} · {e.basis}</div>}
     </div>
   )

@@ -2,8 +2,9 @@
 // invented tender in tests/tender, wait while it is read, open the estimate, see a post's source, fill in what the
 // tender does not say and download the calculation. Only Google and its model are stand-ins (./dev).
 import { test } from '@playwright/test'
-import ExcelJS from 'exceljs'
+import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { download, drawn, expect, logIn, picture, send, TENDER, type } from './product'
 
 test('an estimator logs in, uploads a tender, waits, opens the estimate, sees a source and downloads the calculation', async ({ page }) => {
@@ -57,8 +58,7 @@ test('an estimator logs in, uploads a tender, waits, opens the estimate, sees a 
   expect(list.suggestedFilename()).toBe(`${TENDER}.csv`)
   expect(readFileSync(await list.path(), 'utf8')).toMatch(/Installationskabel.*240/)
   await picture(page, 'export')
-  const book = new ExcelJS.Workbook()
-  await book.xlsx.readFile(await file.path())
-  const total = book.getWorksheet('Kalkyl')!.lastRow!
-  expect([total.getCell(1).value, total.getCell(6).value]).toEqual(['Totalt', 32.5]) // 27.5 h read, 2 × 2 h filled in and 2 × 0.5 h added
+  const last = "import json, sys, openpyxl; print(json.dumps(list(openpyxl.load_workbook(open(sys.argv[1], 'rb'))['Kalkyl'].values)[-1]))"
+  const total = JSON.parse(execFileSync(fileURLToPath(new URL('../../.venv/bin/python', import.meta.url)), ['-c', last, await file.path()], { encoding: 'utf8' }))
+  expect([total[0], total[5]]).toEqual(['Totalt', 32.5]) // 27.5 h read, 2 × 2 h filled in and 2 × 0.5 h added
 })

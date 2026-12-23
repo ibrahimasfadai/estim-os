@@ -13,9 +13,6 @@ export function download(blob: Blob, name: string, told = `${name} är nedladdad
 }
 
 let host: HTMLDivElement | null = null
-/** Takes the toast away, as when the person is logged out. */
-export const closeToast = () => host?.remove()
-
 /** reference design toast: fixed bottom centre, dark, 13.5px, close ×, above any dialog open under it. Replaces any toast
  * already shown, and stays until closed. */
 export function toast(msg: string) {

@@ -1,7 +1,6 @@
 // Owner: U4. Leveranskrav (reference design map §10): the summary card, the filter chips and one list card, work and
 // material first. A row shows its page links, its status and the posts it is in; a page link opens the page in Underlag
-// with the row's quote as a hit, and a post chip opens the post in the Källpanel. On the local server a selected row
-// opens the sign-off (parts/kr-row.tsx).
+// with the row's quote as a hit, and a post chip opens the post in the Källpanel.
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import { useProject } from '../context'
@@ -10,42 +9,33 @@ import { showPanel } from '../../state/store'
 import { asksOf, frLists } from './Fragor'
 import { CHIP, FilterChip, MAIN, PostChip, RefLink, SEL_BG, rowKeys, uniqRefs } from './parts/an-ui'
 import { KR_ST, KravGlyph } from './parts/kr-status'
-import { KravDetail } from './parts/kr-row'
 import { fmtNum } from '../../lib/format'
-import { type KravKey, kravKey, needsLine, signCount, signText } from '../../lib/truth'
+import { type KravKey, kravKey, needsLine } from '../../lib/truth'
 import type { Krav as KravRow, ProjectId } from '../../types/bundle'
-import type { Signoff } from '../../state/store'
 import { sessionMap } from '../../projects'
-import { StatusGlyph } from '../../ui/StatusGlyph'
 
-type Filter = 'utan' | 'kalkyl' | 'osign' | 'fel' | 'all'
-/** The reference design's chips, each with its count; the local server's sign-off chips sit where it has "Bedömda av dig". */
-const CHIPS: [Filter, string][] = [['utan', 'Utan post i kalkylen'], ['kalkyl', 'Kopplade'], ['osign', 'Inte signerade'], ['fel', 'Stämmer inte'], ['all', 'Alla']]
-const SIGN: Filter[] = ['osign', 'fel']
+type Filter = 'utan' | 'kalkyl' | 'all'
+/** The reference design's chips, each with its count. */
+const CHIPS: [Filter, string][] = [['utan', 'Utan post i kalkylen'], ['kalkyl', 'Kopplade'], ['all', 'Alla']]
 /** Rows shown before "Visa {n} till". */
 const PAGE = 20
 const linked = (s: KravKey) => s === 'kalkyl' || s === 'fraga'
-const matches = (f: Filter, k: KravRow, v: Signoff | undefined) =>
-  f === 'all' ? true : f === 'osign' ? !v : f === 'fel' ? v?.ok === false : f === 'kalkyl' ? linked(kravKey(k)) : kravKey(k) === f
+const matches = (f: Filter, k: KravRow) => f === 'all' || (f === 'kalkyl' ? linked(kravKey(k)) : kravKey(k) === f)
 /** The filter last chosen, which the way back from Underlag shows again (§7.5). */
 const filterMem = sessionMap<ProjectId, Filter>()
 
 export default function Krav() {
-  const { id, b, calc, st, sel, select, doc, edits, review } = useProject()
+  const { id, b, calc, sel, select, doc } = useProject()
   const toUnderlag = useOpenInUnderlag()
   const returned = useReturned()
-  // Frågor och risker is open on a private reading alone (app/nav.ts)
-  const asks = useMemo(() => (review ? frLists(b, calc) : null), [b, calc, review])
+  const asks = useMemo(() => frLists(b, calc), [b, calc])
   const short = (d: string) => doc(d)?.short ?? d
   const all = b.krav
-  const signing = edits === 'all'
-  const signoff: Record<string, Signoff> = (signing && st.signoff) || {}
   const [flt, setFilter] = useState<Filter>(() => (returned ? filterMem.get(id) : undefined) ?? (all.some((k) => kravKey(k) === 'utan') ? 'utan' : 'all'))
   const [more, setMore] = useState(false)
   const setFlt = (f: Filter) => { setFilter(f); filterMem.set(id, f); setMore(false) }
-  const counts = Object.fromEntries(CHIPS.map(([f]) => [f, all.filter((k) => matches(f, k, signoff[k.id])).length])) as Record<Filter, number>
-  const chips = CHIPS.filter(([f]) => !SIGN.includes(f) || (signing && (f === 'osign' || f === flt || counts[f] > 0)))
-  const list = all.filter((k) => matches(flt, k, signoff[k.id]))
+  const counts = Object.fromEntries(CHIPS.map(([f]) => [f, all.filter((k) => matches(f, k)).length])) as Record<Filter, number>
+  const list = all.filter((k) => matches(flt, k))
   const rows = [...list.filter((k) => needsLine(k)), ...list.filter((k) => !needsLine(k))]
   const at = rows.findIndex((k) => sel === 'k:' + k.id)
   const shown = more ? rows : rows.slice(0, Math.max(PAGE, at + 1))
@@ -57,7 +47,6 @@ export default function Krav() {
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 24px', alignItems: 'baseline' }}>
           <span className="num" style={{ fontSize: 19, fontWeight: 500, letterSpacing: '-0.01em' }}>{fmtNum(all.length)} {b.copy.kravTitle || 'leveranskrav'}</span>
           <span className="num" style={{ fontSize: 13, color: 'var(--ink-2)' }}>{fmtNum(counts.kalkyl)} kopplade</span>
-          {signing && <span className="num" data-testid="krav-signed" style={{ fontSize: 14, color: 'var(--ink)' }}>{signText(signCount(all, signoff))}</span>}
         </div>
         {all.length > 0 && (
           <div aria-hidden style={{ display: 'flex', gap: 3, height: 4, marginTop: 14 }}>
@@ -68,7 +57,7 @@ export default function Krav() {
       </div>
 
       <div style={{ display: 'flex', gap: 6, marginBottom: 14, flexWrap: 'wrap' }}>
-        {chips.map(([f, label]) => <FilterChip key={f} on={flt === f} label={label} n={counts[f]} onClick={() => setFlt(f)} testId={`krav-flt-${f}`} />)}
+        {CHIPS.map(([f, label]) => <FilterChip key={f} on={flt === f} label={label} n={counts[f]} onClick={() => setFlt(f)} testId={`krav-flt-${f}`} />)}
       </div>
 
       {rows.length === 0 ? <div className="card" style={{ padding: '28px 22px', fontSize: 14, color: 'var(--ink-2)' }}>Inga leveranskrav i den här listan.</div> : (
@@ -76,20 +65,14 @@ export default function Krav() {
           {shown.map((k, i) => {
             const on = sel === 'k:' + k.id
             const kk = kravKey(k)
-            const v = signoff[k.id]
-            const asked = asks ? asksOf(k, asks) : []
+            const asked = asksOf(k, asks)
             return (
               <div key={k.id} style={{ borderTop: i ? '1px solid var(--row)' : undefined, ...(on ? SEL_BG : null) }}>
-                <div data-testid={`krav-${k.id}`} {...rowKeys(() => select('k:' + k.id))} className="hov" aria-expanded={signing ? on : undefined} style={{ padding: '14px 20px 15px', cursor: 'pointer' }}>
+                <div data-testid={`krav-${k.id}`} {...rowKeys(() => select('k:' + k.id))} className="hov" style={{ padding: '14px 20px 15px', cursor: 'pointer' }}>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 10px', alignItems: 'center', fontSize: 13 }}>
                     {uniqRefs(k.refs, short).slice(0, 3).map((r, j) => <RefLink key={j} r={r} stop onClick={() => toUnderlag(r, 'k:' + k.id)} />)}
                     {open && needsLine(k) && (linked(kk) || kk === 'utan') && <span style={{ color: 'var(--ink)' }}>Kan påverka priset</span>}
-                    {(open || v) && (
-                      <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 14, fontSize: 13.5, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>
-                        {open && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}><KravGlyph s={kk} />{KR_ST[kk]}</span>}
-                        {v && <span data-testid={`krav-sign-${k.id}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 7, color: 'var(--ink)' }}><StatusGlyph kind={v.ok ? 'check' : 'x'} />{v.ok ? 'Stämmer' : 'Stämmer inte'}</span>}
-                      </span>
-                    )}
+                    {open && <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 13.5, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}><KravGlyph s={kk} />{KR_ST[kk]}</span>}
                   </div>
                   <div style={{ marginTop: 5, fontSize: 14.5, lineHeight: 1.55, color: 'var(--ink)' }}>{k.text}</div>
                   {((k.posts?.length ?? 0) > 0 || asked.length > 0) && (
@@ -107,7 +90,6 @@ export default function Krav() {
                     </div>
                   )}
                 </div>
-                {on && signing && <KravDetail k={k} />}
               </div>
             )
           })}

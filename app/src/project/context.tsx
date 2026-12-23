@@ -13,12 +13,9 @@ import { api, asset, loadBundle, loadManifest } from '../projects'
 import { useNamedBundle } from '../app/data'
 import type { FileCheck } from '../app/reading'
 import { doneRun, refreshProjects, useReadings } from '../app/readings'
-import { computeCalc, reviewCalc } from '../lib/calc'
-import { nameDocs } from '../lib/docnames'
+import { reviewCalc } from '../lib/calc'
 import { distinct } from '../lib/refs'
-import { setOverride, showPanel, useProj, useStore, type ProjState } from '../state/store'
-import { serverState } from '../state/sync'
-import { loadLines } from '../viewers/data'
+import { showPanel } from '../state/store'
 import { useReview } from './review'
 
 export interface ProjectCtx {
@@ -27,7 +24,6 @@ export interface ProjectCtx {
   m: Manifest
   /** The file check the result was built with (b/files.json): null for a result built before it. */
   files: FileCheck[] | null
-  st: ProjState
   calc: CalcResult
   doc: (id: string) => ProjectBundle['docs'][number] | undefined
   sel: string | null
@@ -38,12 +34,11 @@ export interface ProjectCtx {
   /** The ref currently shown in the Källpanel (first ref of the selection unless one was chosen). */
   target: Ref | null
   openRef: (ref: Ref) => void
-  /** A private reading's figures and decisions (project/review.ts), null on a run this browser keeps. */
-  review: Review | null
-  /** What the estimator can change: all of a run this browser keeps; a post's quantity of a private reading, and
-   * nothing for a viewer. */
-  edits: 'all' | 'quantity' | 'none'
-  /** Saves a post's quantity: an override on a run this browser keeps, a correction on a private reading. */
+  /** The reading's figures and decisions (project/review.ts). */
+  review: Review
+  /** Whether the person may change a post's quantity: everyone but a viewer. */
+  edits: boolean
+  /** Saves a post's quantity as a correction. */
   correct: (nr: string, quantity: number | null) => void
   reload: () => Promise<void>
   /** Settles once no quantity is being saved, with the figures the server answered last. */
@@ -51,9 +46,6 @@ export interface ProjectCtx {
 }
 export const ProjectContext = createContext<ProjectCtx | null>(null)
 export const useProject = () => { const c = useContext(ProjectContext); if (!c) throw new Error('useProject outside ProjectProvider'); return c }
-
-/** A field of the tender form by id. */
-export const anbudField = (b: ProjectBundle, id: string) => b.anbud.sections.flatMap((s) => s.fields ?? []).find((f) => f.id === id)
 
 /** The sources of a selection key, each once, in display order. */
 export function refsOf(b: ProjectBundle, sel: string | null): Ref[] {
@@ -70,7 +62,6 @@ function allRefsOf(b: ProjectBundle, sel: string | null): Ref[] {
     case 'k': return b.krav.find((x) => x.id === a)?.refs ?? []
     case 'c': return b.checklist.find((x) => x.id === a)?.refs ?? []
     case 'prod': return b.products.find((x) => x.id === a)?.refs ?? []
-    case 'anbf': { const f = anbudField(b, a); return f ? [f.src, f.columnSrc, f.valueSrc].filter((r): r is Ref => !!r) : [] }
     case 'row': return b.tables.find((t) => t.id === a)?.rows.find((r) => r.id === c)?.refs ?? []
     default: return []
   }
@@ -93,12 +84,6 @@ export function reviewed(b: ProjectBundle, review: Review): ProjectBundle {
   return box({ ...b, products: review.products, checklist: review.checklist }) as ProjectBundle
 }
 
-/** The tender's page text, every line of every document, or null when a document's lines could not be read. */
-async function tenderText(id: ProjectId, b: ProjectBundle, m: Manifest): Promise<string | null> {
-  const files = await Promise.all(b.docs.map((d) => (!m.docs[d.id] ? null : m.docs[d.id].lines ? loadLines(id, d.id) : [])))
-  return files.some((f) => !f) ? null : files.flatMap((f) => f!.flat().map((l) => l[4])).join('\n')
-}
-
 export function ProjectProvider({ id, children, fallback }: { id: ProjectId; children: ReactNode; fallback?: ReactNode }) {
   const [result, setB] = useState<ProjectBundle | null>(null)
   const named = useNamedBundle(result)
@@ -111,42 +96,27 @@ export function ProjectProvider({ id, children, fallback }: { id: ProjectId; chi
   const [files, setFiles] = useState<FileCheck[] | null>(null)
   const [params, setParams] = useSearchParams()
   const [chosen, setChosen] = useState<Ref | null>(null)
-  const st = useProj(id)
 
   useEffect(() => {
     let live = true
     setB(null); setM(null); setFiles(null); setUnavailable(undefined)
-    if (run) {
-      // A private reading's figures and its documents' names are the server's (project/review.ts, reviewed()).
-      Promise.all([loadBundle(id), loadManifest(id), api(asset.files(id)).then((r) => (r.ok ? (r.json() as Promise<FileCheck[]>) : null))])
-        .then(([bb, mm, ff]) => { if (live) { setB(bb); setM(mm); setFiles(ff) } })
-        .catch(() => { if (live) setUnavailable(id) })
-      return () => { live = false }
-    }
-    const check = api(asset.files(id)).then((r) => (r.ok ? (r.json() as Promise<FileCheck[]>) : null)).catch(() => null)
-    // the estimator's state is the server's (this browser's copy only while it is out of reach)
-    Promise.all([loadBundle(id), loadManifest(id).catch(() => ({ id, docs: {} }) as Manifest), serverState(id), check]).then(async ([bb, mm, server, ff]) => {
-      if (!live) return
-      if (server) useStore.getState().setServer(id, server)
-      // a pipeline result names each document by its code in prose; the screens, the copy and the export get its name
-      const tender = await tenderText(id, bb, mm)
-      if (!live) return
-      setB(tender == null ? bb : nameDocs(bb, tender)); setM(mm); setFiles(ff)
-    }).catch(() => { if (live) setUnavailable(id) })
+    // The figures and the documents' names are the server's (project/review.ts, reviewed()).
+    Promise.all([loadBundle(id), loadManifest(id), api(asset.files(id)).then((r) => (r.ok ? (r.json() as Promise<FileCheck[]>) : null))])
+      .then(([bb, mm, ff]) => { if (live) { setB(bb); setM(mm); setFiles(ff) } })
+      .catch(() => { if (live) setUnavailable(id) })
     return () => { live = false }
   }, [id, run, attempt])
 
   const sel = params.get('sel')
   const value = useMemo<ProjectCtx | null>(() => {
-    if (!b || !m || (run && !review)) return null
-    const calc = review ? reviewCalc(b, review) : computeCalc(b, st)
+    if (!b || !m || !review) return null
     const first = refsOf(b, sel)[0] ?? null
     const pick = (s: string | null, ref?: Ref) => {
       setChosen(ref ?? null)
       setParams((p) => { const n = new URLSearchParams(p); if (s) n.set('sel', s); else n.delete('sel'); return n }, { replace: true })
     }
     return {
-      id, b, m, files, st, calc,
+      id, b, m, files, calc: reviewCalc(b, review),
       doc: (d) => b.docs.find((x) => x.id === d),
       sel,
       select: (s, ref) => { pick(s, ref); if (s || ref) showPanel() },
@@ -154,11 +124,10 @@ export function ProjectProvider({ id, children, fallback }: { id: ProjectId; chi
       target: chosen ?? first,
       openRef: (ref) => { setChosen(ref); showPanel() },
       review,
-      edits: !review ? 'all' : review.role === 'viewer' ? 'none' : 'quantity',
-      correct: review ? correct : (nr, q) => setOverride(id, nr, { q: q ?? undefined }),
-      reload, saved,
+      edits: review.role !== 'viewer',
+      correct, reload, saved,
     }
-  }, [b, m, files, st, sel, chosen, id, setParams, run, review, correct, reload, saved])
+  }, [b, m, files, sel, chosen, id, setParams, review, correct, reload, saved])
 
   // D53 b: one grey line. Without a finished run the list may be out of date (an upload just sealed), so it is read
   // again first, or every retry asks for a result the shell does not know yet.
@@ -167,7 +136,7 @@ export function ProjectProvider({ id, children, fallback }: { id: ProjectId; chi
     setAttempt((n) => n + 1)
     void reload()
   }
-  if (unavailable === id || (run && failed)) return (
+  if (unavailable === id || failed || (named && !run)) return (
     <p style={{ margin: 0, padding: '40px 28px', textAlign: 'center', fontSize: 14, color: 'var(--ink-2)' }}>
       Kalkylen kunde inte hämtas. <button className="b" onClick={retry}
         style={{ color: 'var(--ink)', textDecoration: 'underline', textUnderlineOffset: 3 }}>Försök igen</button>

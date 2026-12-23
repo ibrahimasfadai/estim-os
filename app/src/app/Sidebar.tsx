@@ -1,21 +1,18 @@
 // Owner: U1. Left navigation: brand, main nav, recent projects and the open project's tabs.
-import { useState, type CSSProperties } from 'react'
+import type { CSSProperties } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { FilePlus, FileText, LogOut, PanelLeft } from 'lucide-react'
-import { StatusGlyph } from '../ui/StatusGlyph'
 import { useStore } from '../state/store'
-import { doneRun, opened, useReadings } from './readings'
+import { opened, useReadings } from './readings'
 import { useNarrow } from './ui'
-import { PHASE, phaseOf, uploadPhase } from './reading'
+import { phaseOf } from './reading'
 import { UPLOAD_STEP, bidStatus, live, readingStep, type Step } from './bid'
-import { privateSession } from '../projects'
 import { useBundles } from './data'
-import { projectPath, projectTabs, where } from './nav'
+import { PROJECT_TABS, projectPath, where } from './nav'
 import type { ProjectId } from '../types/bundle'
 import { EstimIcon, EstimWordmark } from '../ui/Brand'
-import { logOut, unsaved, useCanUpload, useMe } from './me'
+import { logOut, useCanUpload, useMe } from './me'
 import { toast } from '../export/download'
-import { Confirm } from '../ui/Confirm'
 
 const SW = 1.6
 
@@ -29,7 +26,6 @@ export default function Sidebar() {
   const names = useReadings((s) => s.names)
   const bolag = useReadings((s) => s.bolag)
   const loaded = useReadings((s) => s.loaded)
-  const sending = useReadings((s) => s.sending)
   const unsent = useReadings((s) => s.unsent)
   const bids = useReadings((s) => s.bids)
   const collapsed = useStore((s) => s.ui.sidebarCollapsed)
@@ -47,17 +43,15 @@ export default function Sidebar() {
   const row: CSSProperties = { display: 'flex', alignItems: 'center', width: '100%', minHeight: 40, padding: '0 10px', borderRadius: 999, color: 'var(--ink)', flex: 'none' }
   const newProject = () => nav('/nytt')
   const onNew = w.kind === 'upload'
-  const priv = privateSession()
-  // In private mode the grey line of a tender with no result is its Nästa steg (D18 a, D28 a), and the count is of the
-  // tenders still Ny or Räknas.
-  type Waiting = { id: string; name: string; short?: string; step?: Step | null; upload?: 'open'; live: boolean }
+  // The grey line of a tender with no result is its Nästa steg (D18 a, D28 a), and the count is of the tenders still Ny
+  // or Räknas.
+  type Waiting = { id: string; name: string; step: Step | null; upload?: 'open'; live: boolean }
   const waiting: Waiting[] = [...unsent.map((u) => ({ id: u.id, name: u.name, step: UPLOAD_STEP, upload: u.upload, live: true })),
-    ...Object.entries(sending).map(([id, s]) => ({ id, name: s.name, short: PHASE[uploadPhase(s.failed)].short, live: true })),
-    ...readings.filter((r) => !sending[r.id]).map((r) => {
+    ...readings.map((r) => {
       const phase = phaseOf(r.reading)
-      return { id: r.id, name: r.name, ...(priv ? { step: readingStep(phase, r.id === openId || opened(r.id, r.run_id)) } : { short: PHASE[phase].short }), live: live(bidStatus(bids[r.id], phase === 'done')) }
+      return { id: r.id, name: r.name, step: readingStep(phase, r.id === openId || opened(r.id, r.run_id)), live: live(bidStatus(bids[r.id], phase === 'done')) }
     })]
-  const count = priv ? waiting.filter((q) => q.live).length + added.filter((id) => live(bidStatus(bids[id], true))).length : added.length + waiting.length
+  const count = waiting.filter((q) => q.live).length + added.filter((id) => live(bidStatus(bids[id], true))).length
 
   return (
     <nav aria-label="Huvudmeny" className="tabs" style={{
@@ -103,8 +97,8 @@ export default function Sidebar() {
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <span className="ell" style={{ display: 'block', fontSize: 13.5 }}>{q.name}</span>
                   <span className="ell" style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: open ? 'rgba(255,255,255,.75)' : 'var(--ink-2)' }}>
-                    {q.step ? <span aria-hidden style={{ width: 7, height: 7, borderRadius: '50%', flex: 'none', background: q.step.color }} /> : q.short && <StatusGlyph kind="ring" size={9} />}
-                    {[q.step?.text ?? q.short, bolag[q.id]].filter(Boolean).join(' · ')}
+                    {q.step && <span aria-hidden style={{ width: 7, height: 7, borderRadius: '50%', flex: 'none', background: q.step.color }} />}
+                    {[q.step?.text, bolag[q.id]].filter(Boolean).join(' · ')}
                   </span>
                 </span>
               </button>
@@ -133,24 +127,18 @@ export default function Sidebar() {
   )
 }
 
-/** The person logged in to the backend, and log-out, which asks first when changes would be lost. */
+/** The person logged in to the backend, and log-out. */
 function Person({ full }: { full: boolean }) {
   const me = useMe((s) => s.me)
-  const [lost, setLost] = useState(0)
   if (!me) return null
   const out = () => void logOut().then((done) => done || toast('Du är fortfarande inloggad.'))
-  const ask = () => void unsaved().then((n) => (n ? setLost(n) : out()))
   return (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: full ? 'space-between' : 'center', gap: 10, marginTop: 14, padding: full ? '6px 10px' : '6px 0', flex: 'none' }}>
       {full && <span data-testid="me" className="ell" title={me.email} style={{ fontSize: 13.5, color: 'var(--ink)' }}>{me.email}</span>}
-      <button className={full ? 'b' : 'ib'} data-testid="log-out" onClick={ask} aria-label="Logga ut"
+      <button className={full ? 'b' : 'ib'} data-testid="log-out" onClick={out} aria-label="Logga ut"
         style={full ? { fontSize: 13, color: 'var(--ink-2)', textDecoration: 'underline', textUnderlineOffset: 3, flex: 'none' } : { width: 32, height: 32, background: 'transparent', color: 'var(--ink-2)' }}>
         {full ? 'Logga ut' : <LogOut size={17} strokeWidth={SW} />}
       </button>
-      {lost > 0 && (
-        <Confirm Icon={LogOut} title="Logga ut?" body={lost === 1 ? '1 ändring är inte sparad.' : `${lost} ändringar är inte sparade.`} act="Logga ut"
-          onCancel={() => setLost(0)} onConfirm={() => { setLost(0); out() }} />
-      )}
     </div>
   )
 }
@@ -159,12 +147,10 @@ function ProjectNav({ id }: { id: ProjectId }) {
   const nav = useNavigate()
   const loc = useLocation()
   const w = where(loc.pathname)
-  const delivered = useReadings((s) => !!doneRun(s, id))
-  const tabs = projectTabs(delivered)
   const cur = w.kind === 'project' ? w.tab : ''
   return (
     <div role="navigation" aria-label="Projektets delar" style={{ display: 'flex', flexDirection: 'column', gap: 2, margin: '4px 0 10px' }}>
-      {tabs.map((t, j) => {
+      {PROJECT_TABS.map((t, j) => {
         const on = cur === t.key
         return (
           <button key={t.key} className={on ? 'b' : 'b hov'} data-testid={`ptab-${t.key}`} onClick={() => nav(`/p/${id}/${t.key}`)} aria-current={on ? 'page' : undefined}

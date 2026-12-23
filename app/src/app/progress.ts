@@ -1,4 +1,4 @@
-// What the private reading screen shows of a reading (api/uploads.py, job): one progress card while it runs or once it
+// What the reading screen shows of a reading (api/uploads.py, job): one progress card while it runs or once it
 // is done, and one stop card with only what the estimator can fix once it stops.
 import { plural } from '../lib/format'
 import type { Progress } from '../projects'
@@ -110,7 +110,7 @@ export function summary(s: Progress): { unread: string[]; line: string } {
 }
 
 /** A reading that waits for its bill to be settled stays on the progress card; it goes on by itself. */
-export const isPaused = (s: Pick<Progress, 'state' | 'reason'>) => phaseOf({ running: false, end: null, job: s.state, reason: s.reason }) === 'paused'
+export const isPaused = (s: Pick<Progress, 'state' | 'reason'>) => phaseOf({ running: false, job: s.state, reason: s.reason }) === 'paused'
 
 /** The stop card: a heading, a line only for the one thing the estimator can fix, the files that stopped the reading,
  * and for the uploader the way on: to continue the reading, or a new upload while nothing of the tender was read. */

@@ -153,7 +153,7 @@ export default function ManagedReading({ entry, onOpen }: { entry: Entry; onOpen
   const act = async (action: 'cancel' | 'retry') => {
     setAsking(false)
     setBusy(true)
-    const answer = await runAction(id, run, action, '')
+    const answer = await runAction(id, run, action)
     // A lost response is ambiguous. Read the job again before offering another action.
     show(undefined)
     setCheck(n => n + 1)

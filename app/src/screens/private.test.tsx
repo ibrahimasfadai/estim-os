@@ -24,7 +24,7 @@ const count = (html: string, part: string) => html.split(part).length - 1
 
 test('before the first status reply only a waiting reading shows its card, with the waiting heading (D45 b)', () => {
   const opened = (job: JobState, reason: string | null = null) =>
-    draw(<ManagedReading entry={{ id: 't' as ProjectId, run_id: 'r1', reading: { running: false, end: null, job, reason } }} />)
+    draw(<ManagedReading entry={{ id: 't' as ProjectId, run_id: 'r1', reading: { running: false, job, reason } }} />)
   for (const job of ['pending_verification', 'queued'] as const) {
     expect(opened(job)).toContain('data-testid="reading-card"')
     expect(opened(job)).toContain('Packar upp')
@@ -54,13 +54,13 @@ test('a person in two firms picks the firm in a Bolag select before the tender c
     handOver({ name: 'Underlag', files: [{ path: 'Underlag/A.pdf', file: new File(['x'], 'A.pdf') }] })
     return draw(<PrivateUpload />)
   }
-  me.me = { email: 'e@example.test', firms: [firm('a'), firm('b'), { ...firm('c'), upload: false }] }
+  me.me = { email: 'e@example.test', id: 'p1', session: 's1', firms: [firm('a'), firm('b'), { ...firm('c'), upload: false }] }
   const two = chosen()
   expect(two).toContain('>Bolag<select')
   expect(two).toContain('<option value="" disabled="" selected="">Välj bolag</option>')
   expect([two.includes('Bolag a'), two.includes('Bolag b'), two.includes('Bolag c')]).toEqual([true, true, false])
   expect(two).toContain('class="btnp" disabled=""')
-  me.me = { email: 'e@example.test', firms: [firm('a')] }
+  me.me = { email: 'e@example.test', id: 'p1', session: 's1', firms: [firm('a')] }
   const one = chosen()
   expect([one.includes('Bolag'), one.includes('Läs underlaget'), one.includes('class="btnp" disabled=""')]).toEqual([false, true, false])
 })

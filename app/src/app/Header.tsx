@@ -2,28 +2,15 @@
 // collapsed.
 import { useLocation, useNavigate } from 'react-router'
 import { PanelRight, Plug, Plus, Search } from 'lucide-react'
-import { StatusGlyph } from '../ui/StatusGlyph'
 import { useStore } from '../state/store'
-import { doneRun, useCanEdit, useReadingOf, useReadings } from './readings'
-import { PHASE } from './reading'
-import { privateSession } from '../projects'
-import { RESULT_STATUS } from '../lib/truth'
+import { useCanEdit, useReadingOf, useReadings } from './readings'
 import { useBundle } from './data'
-import { PANEL_TABS, projectTabs, where } from './nav'
+import { PANEL_TABS, PROJECT_TABS, where } from './nav'
 import { useShellUi } from './ui'
-import { SaveStatus } from './SaveStatus'
 import { useCanUpload } from './me'
 import { StatusPill } from './Status'
 
 const SW = 1.6
-
-export function Pill({ text, kind = 'ring' }: { text: string; kind?: 'ring' | 'check' | 'half' }) {
-  return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 28, padding: '0 12px', borderRadius: 999, background: 'var(--chip)', fontSize: 13, color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>
-      <StatusGlyph kind={kind} size={9} />{text}
-    </span>
-  )
-}
 
 export default function Header() {
   const loc = useLocation()
@@ -37,7 +24,6 @@ export default function Header() {
   const b = useBundle(pid)
   const name = useReadings((s) => pid ? s.names[pid] : undefined)
   const canEdit = useCanEdit(pid)
-  const delivered = useReadings((s) => !!pid && !!doneRun(s, pid))
   const panel = useStore((s) => s.ui.panel)
   const collapsed = useStore((s) => s.ui.sidebarCollapsed)
   const setUi = useStore((s) => s.setUi)
@@ -63,13 +49,9 @@ export default function Header() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, flexWrap: w.kind === 'list' ? 'wrap' : undefined }}>
         <div style={{ minWidth: 0, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 10, rowGap: 6, minHeight: 40 }}>
           {title && <h1 className="ell" style={{ margin: 0, fontSize: 30, fontWeight: 300, letterSpacing: '-0.015em', lineHeight: 1.15, color: 'var(--ink)', animation: pid ? 'fadeIn .25s ease both' : undefined }}>{title}</h1>}
-          {privateSession() && w.kind === 'project' && (reading || b) ? <StatusPill id={w.id} name={title} result={!reading || reading.phase === 'done'} /> : <>
-            {reading && <Pill text={PHASE[reading.phase].short} kind={reading.phase === 'done' ? 'check' : 'ring'} />}
-            {pid && b && <Pill text={RESULT_STATUS} />}
-          </>}
+          {w.kind === 'project' && (reading || b) && <StatusPill id={w.id} name={title} result={!reading || reading.phase === 'done'} />}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none' }}>
-          {pid && canEdit && !delivered && <SaveStatus />}
           <button className="btn" data-testid="search-btn" onClick={() => setSearch(true)} aria-haspopup="dialog">
             <Search size={15} strokeWidth={SW} />Sök
           </button>
@@ -92,7 +74,7 @@ export default function Header() {
       </div>
       {pid && collapsed && w.kind === 'project' && (
         <div role="tablist" className="tabs" style={{ display: 'flex', gap: 2, marginTop: 20, overflowX: 'auto', paddingBottom: 2 }}>
-          {projectTabs(delivered).map((t) => {
+          {PROJECT_TABS.map((t) => {
             const on = w.tab === t.key
             return (
               <button key={t.key} role="tab" aria-selected={on} data-testid={`ptab-${t.key}`} className={on ? 'b' : 'b hovp'} onClick={() => nav(`/p/${pid}/${t.key}`)}

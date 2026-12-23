@@ -3,13 +3,13 @@ declare const describe: (name: string, fn: () => void) => void
 declare const test: (name: string, fn: () => void) => void
 declare const expect: (v: unknown) => { toBe(x: unknown): void; toEqual(x: unknown): void; toBeNull(): void; toBeUndefined(): void }
 import { resultStep } from '../app/bid'
-import { computeCalc } from './calc'
-import { emptyProj } from '../state/store'
+import { reviewCalc } from './calc'
+import { answered } from '../project/invented'
 import type { Flag, Krav, Post, ProjectBundle } from '../types/bundle'
 import type { Decision } from '../types/review'
 import {
-  FIELD_FILL, anbudLists, assumedPosts, basisText, byColleague, fieldFill, kravKey, kravOpen, leftOutNote, needsLine, noSourceText, optionOnly, origin,
-  nextStep, sectionUnknown, signCount, signText, unknownPosts, unknownQty, unknownText,
+  anbudLists, assumedPosts, basisText, byColleague, kravKey, needsLine, noSourceText, optionOnly, origin,
+  nextStep, sectionUnknown, unknownPosts, unknownQty, unknownText,
 } from './truth'
 
 const post = (o: Partial<Post> & Pick<Post, 'nr'>): Post => ({ sec: '1', name: o.nr, q: 1, unit: 'st', t: 1, lvl: 'B', refs: [], ...o })
@@ -25,6 +25,7 @@ function bundle(posts: Post[]): ProjectBundle {
     copy: {}, search: { suggest: [] },
   }
 }
+const calcOf = (b: ProjectBundle, set?: Record<string, number>) => reviewCalc(b, answered(b, set))
 
 describe('post facts', () => {
   test('source: a ref in refs or qtyRefs, or none', () => {
@@ -50,7 +51,6 @@ describe('post facts', () => {
       expect(chip(lvl, '1.3')?.label).toBe('Satt av dig')
     }
     expect(byColleague(review, '1.4', 'a@firma.se')).toBe(false)
-    expect(byColleague(null, '1.2', 'a@firma.se')).toBe(false)
   })
   test('quantity origin in the words of the prototype, Saknar mängd when SM or without a quantity', () => {
     expect(origin('B', 3)?.label).toBe('Står i underlaget')
@@ -83,34 +83,20 @@ describe('requirements', () => {
   test('never "utan" with linked posts', () => {
     for (const s of ['kalkyl', 'fraga', 'info', 'ej'] as const) expect(kravKey(krav(s, ['1'])) === 'utan').toBe(false)
   })
-  test('open krav: without a post, or a question', () => {
-    expect(kravOpen(krav('fraga', ['1']))).toBe(true)
-    expect(kravOpen(krav('kalkyl'))).toBe(true)
-    expect(kravOpen(krav('kalkyl', ['1']))).toBe(false)
-    expect(kravOpen(krav('info'))).toBe(false)
-  })
   test('a condition or another kind no post has to take never lacks a line, whatever its status', () => {
     for (const cat of ['villkor', 'huvudentreprenör', 'annans', 'produktdata', 'ritningsnot']) {
       for (const status of ['kalkyl', 'fraga', 'info', 'ej'] as const) {
         const k = { ...krav(status, []), cat }
         expect(needsLine(k)).toBe(false)
         expect(kravKey(k) === 'utan').toBe(false)
-        expect(kravOpen(k)).toBe(false)
       }
     }
     // work, material and a kind the table does not know must still be taken by a post
     for (const cat of ['arbete', 'material', 'Utförande']) expect(kravKey({ ...krav('kalkyl'), cat })).toBe('utan')
   })
-  test('the sign-off count is of the rows on the list', () => {
-    const rows = [{ id: 'K1' }, { id: 'K2' }, { id: 'K3' }]
-    const c = signCount(rows, { K1: { ok: true }, K2: { ok: false, text: 'Kabel saknas' }, K9: { ok: true } })
-    expect(c).toEqual({ rows: 3, signed: 2, wrong: 1 })
-    expect(signText(c)).toBe('Signerade 2 av 3 rader · 1 stämmer inte')
-    expect(signText(signCount(rows))).toBe('Signerade 0 av 3 rader')
-  })
 })
 
-describe('Anbud', () => {
+describe('questions and risks', () => {
   const flag = (id: string, kind: Flag['kind'], title: string): Flag => ({ id, kind, title, desc: '', refs: [ref], posts: [] })
   const sels = (b: Pick<ProjectBundle, 'flags' | 'krav'>) => { const l = anbudLists(b); return { fragor: l.fragor.map((x) => x.sel), forbehall: l.forbehall.map((x) => x.sel) } }
   test('missing and disagreeing are questions, a note is a reservation, by kind alone', () => {
@@ -132,11 +118,6 @@ describe('Anbud', () => {
     expect(sels(b)).toEqual({ fragor: ['k:K1'], forbehall: [] })
     expect(anbudLists(b).fragor[0]).toEqual({ sel: 'k:K1', label: 'Leveranskrav', glyph: 'half', title: 't', refs: [], n: 1 })
   })
-  test('a form field is filled from the tender only as the pipeline filled it, and every other field is yours', () => {
-    expect(fieldFill({ kind: 'readonly' })).toBe('tender')
-    for (const kind of ['price', 'pct', 'number', 'text'] as const) expect(fieldFill({ kind })).toBe('you')
-    expect([FIELD_FILL.tender, FIELD_FILL.you]).toEqual(['Ifyllt ur underlaget', 'Du fyller i'])
-  })
 })
 
 describe('headline numbers', () => {
@@ -149,26 +130,22 @@ describe('headline numbers', () => {
     post({ nr: '6', q: null, t: 1, lvl: 'EXT' }),
   ]
   const bb = bundle(posts)
-  const calc = computeCalc(bb, emptyProj())
+  const calc = calcOf(bb)
   test('the total leaves out the posts of unknown quantity, not options or EXT', () => {
     expect(calc.total).toBe(40)
     expect(unknownPosts(bb, calc)).toEqual(['3', '4'])
-    expect(leftOutNote(bb, calc)).toBe('utan 2 poster med okänd mängd')
-    expect(leftOutNote(bundle(posts.slice(0, 2)), computeCalc(bundle(posts.slice(0, 2)), emptyProj()))).toBeNull()
   })
   test('an estimator quantity makes it known', () => {
-    const c = computeCalc(bb, { ...emptyProj(), overrides: { '3': { q: 2 }, '4': { q: 1 } } })
-    expect(unknownPosts(bb, c)).toEqual([])
+    expect(unknownPosts(bb, calcOf(bb, { '3': 2, '4': 1 }))).toEqual([])
   })
   test('the posts whose hours rest on assumed quantities', () => {
     expect(assumedPosts(bb, calc)).toEqual(['2'])
     const sm = bundle([post({ nr: '1', q: null, lvl: 'SM' })])
-    expect(assumedPosts(sm, computeCalc(sm, emptyProj()))).toEqual([])
+    expect(assumedPosts(sm, calcOf(sm))).toEqual([])
   })
   test('a result with only stated or counted quantities says nothing of assumed ones', () => {
     const stated = bundle([post({ nr: '1', q: 10, lvl: 'B', refs: [ref] }), post({ nr: '2', q: 5, lvl: 'R', refs: [ref] })])
-    const c = computeCalc(stated, emptyProj())
-    expect(assumedPosts(stated, c)).toEqual([])
+    expect(assumedPosts(stated, calcOf(stated))).toEqual([])
   })
   test('an assumed post of no hours, an option or one the estimator set does not count', () => {
     const b2 = bundle([
@@ -178,15 +155,7 @@ describe('headline numbers', () => {
       post({ nr: '4', q: 50, lvl: 'A', outside: true }),
       post({ nr: '5', q: 40, lvl: 'A' }),
     ])
-    const c = computeCalc(b2, { ...emptyProj(), overrides: { '5': { q: 40 } } })
-    expect(assumedPosts(b2, c)).toEqual(['2'])
-  })
-  test('a time the estimator set keeps the quantity assumed in the bar and the label; a quantity set takes it out', () => {
-    const b2 = bundle([post({ nr: '1', q: 10, lvl: 'B', refs: [ref] }), post({ nr: '2', q: 10, lvl: 'A' }), post({ nr: '3', q: 10, lvl: 'A' })])
-    const c = computeCalc(b2, { ...emptyProj(), overrides: { '2': { t: 3 }, '3': { q: 10 } } })
-    expect(assumedPosts(b2, c)).toEqual(['2'])
-    expect(c.seg.A).toBe(assumedPosts(b2, c).reduce((s, nr) => s + c.posts[nr].h, 0))
-    expect(origin(c.posts['2'].lvl, c.posts['2'].q)?.label).toBe('Inte i underlaget')
+    expect(assumedPosts(b2, calcOf(b2, { '5': 40 }))).toEqual(['2'])
   })
   test('Översikt names the posts the total leaves out in the prototype\'s words', () => {
     expect(unknownText(1)).toBe('1 post saknar mängd')
@@ -198,39 +167,31 @@ describe('a moment with only unknown quantities', () => {
   const posts = [post({ nr: '1.1', q: null, lvl: 'SM' }), post({ nr: '1.2', q: null, lvl: 'SM', outside: true })]
   test('shows no hours', () => {
     const b = bundle(posts)
-    const calc = computeCalc(b, emptyProj())
-    expect(sectionUnknown(b.posts, calc)).toBe(true)
+    expect(sectionUnknown(b.posts, calcOf(b))).toBe(true)
   })
   test('one known post gives the moment hours', () => {
     const b = bundle([...posts, post({ nr: '1.3', q: 2 })])
-    expect(sectionUnknown(b.posts, computeCalc(b, emptyProj()))).toBe(false)
+    expect(sectionUnknown(b.posts, calcOf(b))).toBe(false)
   })
   test('a moment of posts outside the hours has 0 h, and one estim could not count shows no hours', () => {
-    const shown = ['st', ''].map((unit) => { const b = bundle([post({ nr: '1.1', q: null, lvl: 'EXT', unit })]); return sectionUnknown(b.posts, computeCalc(b, emptyProj())) })
+    const shown = ['st', ''].map((unit) => { const b = bundle([post({ nr: '1.1', q: null, lvl: 'EXT', unit })]); return sectionUnknown(b.posts, calcOf(b)) })
     expect(shown).toEqual([false, true])
   })
 })
 
 describe('words that would claim too much', () => {
-  test('a list row with nothing open is not called done, and one with open items counts them', () => {
-    expect(nextStep({ flags: [], krav: [], posts: [post({ nr: '1', q: 2 })] }, false)).toEqual({ open: false, text: 'Inga öppna punkter' })
-    const flags = (['saknas', 'motstrid', 'notering'] as const).map((kind) => ({ kind }) as Flag)
-    expect(nextStep({ flags, krav: [], posts: [post({ nr: '1', q: 2 })] }, false)).toEqual({ open: true, text: '2 att komplettera' })
-  })
-  test('a private result counts what Komplettera lists: the quantities read without one and the krav without a post (D51 b)', () => {
-    const flags = (['saknas', 'motstrid'] as const).map((kind) => ({ kind }) as Flag)
+  test('a result counts what Komplettera lists: the quantities read without one and the krav without a post (D51 b)', () => {
     const krv = [krav('kalkyl'), krav('kalkyl'), krav('fraga', ['1']), krav('kalkyl', ['1'])]
-    expect(nextStep({ flags, krav: krv, posts: [post({ nr: '1', q: 2 })] }, true)).toEqual({ open: true, text: '2 att komplettera' })
+    expect(nextStep({ krav: krv, posts: [post({ nr: '1', q: 2 })] })).toEqual({ open: true, text: '2 att komplettera' })
     const missing = [post({ nr: '2', q: null }), post({ nr: '3', lvl: 'SM', q: 4 }), post({ nr: '4', q: 0 }), post({ nr: '5', unit: 'St', q: 1.5 })]
     const counts = [post({ nr: '6', q: null, outside: true }), post({ nr: '7', q: null, lvl: 'EXT' }), post({ nr: '8', q: null, unit: '%' }), post({ nr: '9', unit: 'm', q: 1.5 })]
-    expect(nextStep({ flags, krav: krv, posts: [...missing, ...counts] }, true)).toEqual({ open: true, text: '6 att komplettera' })
+    expect(nextStep({ krav: krv, posts: [...missing, ...counts] })).toEqual({ open: true, text: '6 att komplettera' })
   })
-  test('a private result with nothing left to complete reads Komplett, redo att skicka with a green dot (D18 a)', () => {
-    const flags = (['saknas', 'motstrid'] as const).map((kind) => ({ kind }) as Flag)
-    const done = nextStep({ flags, krav: [krav('fraga', ['1']), krav('kalkyl', ['1'])], posts: [post({ nr: '1', q: 2 })] }, true)
+  test('a result with nothing left to complete reads Komplett, redo att skicka with a green dot (D18 a)', () => {
+    const done = nextStep({ krav: [krav('fraga', ['1']), krav('kalkyl', ['1'])], posts: [post({ nr: '1', q: 2 })] })
     expect(resultStep(done, true)).toEqual({ text: 'Komplett, redo att skicka', color: '#5E8A70' })
     const lost = post({ nr: '2', q: null, lvl: 'EXT', unit: '' })
-    const partial = (posts: Post[]) => nextStep({ flags: [], krav: [], posts }, true).text
+    const partial = (posts: Post[]) => nextStep({ krav: [], posts }).text
     expect(partial([post({ nr: '1', q: 2 }), lost])).toBe('1 post utanför kalkylen')
     expect(partial([post({ nr: '1', q: 2 }), lost, post({ nr: '3', q: 2, outside: true })])).toBe('2 poster utanför kalkylen')
     expect([partial([lost]), partial([])]).toEqual(['Läsningen stannade', 'Läsningen stannade'])

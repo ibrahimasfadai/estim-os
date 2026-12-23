@@ -1,5 +1,5 @@
 /** Search over one project: its posts, the tender text the result holds, and its questions and risks. Pure functions. */
-import type { LinesFile, ProjectBundle, Rect, Ref } from '../types/bundle'
+import type { ProjectBundle, Rect, Ref } from '../types/bundle'
 import type { Cited } from '../types/review'
 import type { GlyphKind } from '../ui/level'
 import { anbudLists } from './truth'
@@ -19,22 +19,10 @@ export function cut(t: string, q: string): Cut {
   return { pre: (a > 0 ? '…' : '') + t.slice(a, i), mid: t.slice(i, i + q.length), post: t.slice(i + q.length, end) + (end < t.length ? '…' : '') }
 }
 
-/** A piece of the tender's text on one page, with its boxes and its lines there; next is the following printed line,
- * shown after a short one and never searched as part of it. */
-export interface TextLine { d: string; p: number; t: string; boxes: Rect[]; q?: string; line?: number; endLine?: number; next?: string }
+/** A piece of the tender's text on one page, with its boxes and its lines there. */
+export interface TextLine { d: string; p: number; t: string; boxes: Rect[]; q: string; line: number; endLine: number }
 /** The text a search reads: what the result keeps of the tender. */
 export type Corpus = TextLine[]
-
-/** Every printed line of a run this browser keeps; a short line shows the next one as context. */
-export function linesCorpus(b: ProjectBundle, files: Record<string, LinesFile>): Corpus {
-  const lines: TextLine[] = []
-  for (const d of b.docs) files[d.id]?.forEach((pg, pi) => pg.forEach((ln, li) => {
-    const [x, y, w, h, t] = ln
-    const left = Math.max(0, x - 0.6)
-    lines.push({ d: d.id, p: pi + 1, t, next: t.length < 70 ? pg[li + 1]?.[4] : undefined, line: li + 1, endLine: li + 1, boxes: [[left, Math.max(0, y - 0.35), Math.min(100 - left, w + 1.2), h + 0.7]] })
-  }))
-  return lines
-}
 
 /** A private reading keeps the quotes of its final citations and no other text of the tender. */
 export const quotesCorpus = (sources: Cited[]): Corpus =>
@@ -44,8 +32,8 @@ export const quotesCorpus = (sources: Cited[]): Corpus =>
 const meet = (a: Rect, c: Rect) => a[0] < c[0] + c[2] && c[0] < a[0] + a[2] && a[1] < c[1] + c[3] && c[1] < a[1] + a[3]
 /** A source overlaps a line where their lines meet on the page, or where its boxes meet the line's on a page with
  * no text layer. */
-const overlaps = (r: Ref, l: TextLine) => r.d === l.d && r.p === l.p && (r.line != null && l.line != null
-  ? r.line <= (l.endLine ?? l.line) && l.line <= (r.endLine ?? r.line)
+const overlaps = (r: Ref, l: TextLine) => r.d === l.d && r.p === l.p && (r.line != null
+  ? r.line <= l.endLine && l.line <= (r.endLine ?? r.line)
   : !!r.r?.some((a) => l.boxes.some((c) => meet(a, c))))
 
 export interface LineHit extends TextLine { cut: Cut; linked: boolean }
@@ -84,7 +72,7 @@ export function search(b: ProjectBundle, query: string, corpus: Corpus): Results
     const linked = sources.some((r) => overlaps(r, l))
     const key = JSON.stringify([l.d, l.p])
     pages.set(key, pages.get(key) || linked)
-    if (out.lines.length < 40) out.lines.push({ ...l, cut: cut(l.next ? `${l.t} ${l.next}` : l.t, q), linked })
+    if (out.lines.length < 40) out.lines.push({ ...l, cut: cut(l.t, q), linked })
   }
   out.pages = pages.size
   out.linked = [...pages.values()].filter(Boolean).length

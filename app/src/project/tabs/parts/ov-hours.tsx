@@ -2,19 +2,15 @@
 import { useState } from 'react'
 import { hasCalc, tSource, unknownPosts, unknownText } from '../../../lib/truth'
 import { useProject } from '../../context'
-import { setSetting } from '../../../state/store'
 import { weeksFor } from '../../../lib/calc'
 import { fmtH, fmtNum, plural } from '../../../lib/format'
 import { Arrow, Big, Dot, FLAG, OutsideFlag, SEG_COLOR, SEG_ORDER, SegBar, fmtQ, kpiUnit, segLabel, serieOf, useGoTab } from './ov-shared'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
 
 export function HoursCard() {
-  const { b, calc, st, edits } = useProject()
+  const { b, calc } = useProject()
   const go = useGoTab()
   const legend = SEG_ORDER.filter((k) => calc.seg[k] > 0.05)
-  const secKeys = calc.sections.filter((s) => s.posts.length).map((s) => s.k)
-  const revN = secKeys.filter((k) => st.reviewed[k]).length
-  const nextRev = secKeys.find((k) => !st.reviewed[k])
   const nT = b.posts.filter((p) => p.unit !== '%' && !p.outside && p.t > 0 && (calc.posts[p.nr]?.q ?? 0) > 0).length
   const ser = serieOf(b, (nr) => calc.posts[nr]?.t ?? 0)
   const kpi = b.meta.kpi
@@ -41,16 +37,6 @@ export function HoursCard() {
         ))}
       </div>
 
-      {edits === 'all' && <div style={{ display: 'grid', gridTemplateColumns: 'auto minmax(60px,1fr) auto', gap: 14, alignItems: 'center', marginTop: 22, padding: '12px 16px', borderRadius: 14, background: 'var(--soft)' }}>
-        <span style={{ fontSize: 13.5 }}>Granskat av dig <span className="num" style={{ color: 'var(--ink-2)' }}>· {revN} av {secKeys.length} moment</span></span>
-        <span style={{ display: 'block', height: 4, borderRadius: 4, background: 'var(--line)', overflow: 'hidden' }}>
-          <span style={{ display: 'block', height: '100%', width: `${secKeys.length ? (revN / secKeys.length) * 100 : 0}%`, background: 'var(--ink)', borderRadius: 4 }} />
-        </span>
-        {nextRev
-          ? <button className="b" onClick={() => go('moment', 's:' + nextRev)} style={{ fontSize: 13.5, whiteSpace: 'nowrap', minHeight: 32 }}>Fortsätt med moment {nextRev} <Arrow /></button>
-          : <span style={{ fontSize: 13.5, color: 'var(--B-fg)', whiteSpace: 'nowrap' }}>Alla moment granskade</span>}
-      </div>}
-
       <div data-testid="ov-tline" className="num" style={{ display: 'flex', alignItems: 'center', marginTop: 12, fontSize: 12.5, color: 'var(--ink-2)', minHeight: 28 }}>{tLine}</div>
 
       {(calc.options.length > 0 || unknown.length > 0) && (
@@ -67,17 +53,15 @@ export function HoursCard() {
   )
 }
 
-/** Beside the hours: the weeks on site for a crew the estimator tries out here, from the reading's crew. A local run
- * keeps the count as its crew setting, which the Excel's crew line reads. A Finland result saves only quantities (#226),
- * so there the count lives on this page only, as in the design. */
+/** Beside the hours: the weeks on site for a crew the estimator tries out here, from the reading's crew. A
+ * result saves only quantities (#226), so the count lives on this page only, as in the design. */
 export function CrewCard() {
-  const { b, calc, id, edits } = useProject()
+  const { b, calc } = useProject()
   const setting = b.settings.flatMap((g) => g.items).find((x) => x.id === 'mont')
   const min = setting?.min ?? 1, max = setting?.max ?? 80
-  const [tried, setTried] = useState(calc.mont)
+  const [mont, setMont] = useState(calc.mont)
   if (!hasCalc(b)) return null
-  const mont = edits === 'all' ? calc.mont : tried
-  const set = (v: number) => { const m = Math.max(min, Math.min(max, v)); if (edits === 'all') setSetting(id, 'mont', m); else setTried(m) }
+  const set = (v: number) => setMont(Math.max(min, Math.min(max, v)))
   const weeks = weeksFor(calc, mont)
   const tiles = [mont - 2, mont, mont + 2].filter((m) => m >= min && m <= max)
   const ib = { width: 36, height: 36, borderRadius: 999, color: 'var(--ink-2)', fontSize: 17, textAlign: 'center' } as const

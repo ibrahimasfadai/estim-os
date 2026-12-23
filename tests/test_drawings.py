@@ -16,7 +16,7 @@ from test_managed_service import (  # noqa: F401
 )
 from test_membership import firm, member
 from test_rerun import pdf
-from test_workers import a4_pdf
+from test_workers import SHARED, a4_pdf
 
 from pipeline import drawings
 from pipeline.intake import LABEL
@@ -120,14 +120,15 @@ def test_a_sheet_of_the_post_that_is_a_picture_is_named_without_a_number():
 
 
 def lamps(body):
-    """The answers of the other tests, with a third document that is a drawing, and lamps for the outlets of 2.1."""
+    """The answers of the other tests, with a third document that is a drawing and a text, and lamps for the outlets of
+    post 2.1."""
     code, out = answer(body)
     text = out["candidates"][0]["content"]["parts"][0]
     result = json.loads(text["text"])
     if "sidor" in result and "--- D3 sida 1" in body["contents"][0]["parts"][1]["text"]:
         result["docs"].append({"id": "D3", "name": "Plan", "short": "Plan", "group": "EL", "type": "Ritning",
                                "relevant": True, "sheet": {"code": "E1", "title": "Plan"}})
-        result["sidor"].append({"d": "D3", "p": 1, "summary": "Plan", "bild": True, "form": False})
+        result["sidor"] += [{"d": "D3", "p": p, "summary": "Plan", "bild": p == 1, "form": False} for p in (1, 2, 3)]
         for tally in result["tallies"]:     # a list with a drawing asks for the guide of every count
             tally.setdefault("guide", None)
     for product in result.get("products", ()):
@@ -137,13 +138,14 @@ def lamps(body):
 
 
 def test_a_finished_reading_has_the_count_beside_its_posts_and_opens_the_sheet(owner, site, google, environment):  # noqa: F811
-    """No quote names the sheet, and the posts keep their own numbers."""
+    """No quote names the sheet, and the posts keep their own numbers. A page that nothing names stays closed, also when
+    a later page repeats it."""
     company = firm(owner)
     pid, user = member(owner, google, site[0], company, "reader")
     grant(owner, company, pid)
     authorize(owner, company)
     tender = {f"{i}.pdf": pdf([f"Installera {i} uttag", "Angebud", "Pris kr"]) for i in (1, 2)}
-    sheet = a4_pdf([["A1p", "Hall", "A1p", "A1p monteras i tak", "A1p"]], "0 0 1684 1191")
+    sheet = a4_pdf([["A1p", "Hall", "A1p", "A1p monteras i tak", "A1p"], SHARED, SHARED], "0 0 1684 1191")
     url = uploaded(user, company, {**tender, "3.pdf": sheet})
     cloud, env = environment
     cloud.model = lamps
@@ -154,4 +156,5 @@ def test_a_finished_reading_has_the_count_beside_its_posts_and_opens_the_sheet(o
     count, = next(t for t in result["tables"] if t["id"] == drawings.TABLE)["rows"]
     assert (count["cells"], count["posts"], len(count["refs"][0]["r"])) == ({"what": "A1p", "n": 3}, ["2.1"], 3)
     assert [p["q"] for p in result["posts"]] == [1, 2]
-    assert user("GET", "/b/" + url.split("/")[3] + "/pages/D3-1.webp")[0] == 200
+    assert result["docs"][2]["pages"][2]["duplicateOf"] == {"d": "D3", "p": 2}
+    assert [user("GET", f"/b/{url.split('/')[3]}/pages/D3-{p}.webp")[0] for p in (1, 2)] == [200, 404]

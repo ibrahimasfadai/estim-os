@@ -11,7 +11,7 @@ from itertools import groupby
 from pathlib import Path
 from uuid import uuid4
 
-from pipeline import dump, load, save
+from pipeline import drawings, dump, load, save
 from pipeline.check import WORKBOOK_AMOUNT, place, resolve_quote, unique_lines
 from pipeline.intake import MASK
 from pipeline.workbook import indexed_lines
@@ -149,6 +149,15 @@ def _source(run: Path, attempt: str, ref) -> dict | None:
     return _located(run, attempt, d, p, q, first, last)
 
 
+def _sheet(run: Path, attempt: str, ref: dict) -> dict | None:
+    """The whole page of a sheet that things were counted on, which no quote names."""
+    if not (page := _sources(run, attempt)[0].get((ref["d"], ref["p"]))):
+        return None
+    name, ar, ocr, _ = page
+    return {"d": ref["d"], "name": name, "p": ref["p"], "line": 0, "endLine": 0, "q": "", "boxes": [[0, 0, 100, 100]],
+            "ar": ar, "ocr": ocr}
+
+
 @lru_cache(maxsize=4096)
 def _located(run: Path, attempt: str, d: str, p: int, q: str, first: int, last: int) -> dict | None:
     """Box each quote once as the list grows. Use the final check within the checked lines, without relocating."""
@@ -248,24 +257,21 @@ def final_sources(run: Path, bundle: dict) -> dict:
     sources: dict[tuple, dict] = {}
     pages = {}
 
+    def keep(key, source):
+        if not source:
+            raise ValueError("unlocated final citation")
+        sources[key] = source
+        name = f"{source['d']}-{source['p']}.webp"
+        if name not in pages:
+            pages[name] = hashlib.sha256((run / "b/pages" / name).read_bytes()).hexdigest()
+
     def visit(node):
         if isinstance(node, list):
             for item in node:
                 visit(item)
         elif isinstance(node, dict):
-            if {"d", "p"} <= node.keys():
-                if "q" in node:
-                    source = _source(run, attempt, node)
-                else:     # a sheet of a count (drawings.py) has no quote, and the estimator opens it like any other
-                    name, ar, ocr, _ = _sources(run, attempt)[0][node["d"], node["p"]]
-                    source = {"d": node["d"], "name": name, "p": node["p"], "line": 0, "endLine": 0, "q": "",
-                              "boxes": [[0, 0, 100, 100]], "ar": ar, "ocr": ocr}
-                if not source:
-                    raise ValueError("unlocated final citation")
-                sources[tuple(node.get(k) for k in ("d", "p", "line", "endLine", "q"))] = source
-                name = f"{source['d']}-{source['p']}.webp"
-                if name not in pages:
-                    pages[name] = hashlib.sha256((run / "b/pages" / name).read_bytes()).hexdigest()
+            if {"d", "p", "q"} <= node.keys():
+                keep(tuple(node[k] for k in ("d", "p", "line", "endLine", "q")), _source(run, attempt, node))
             else:
                 for key, value in node.items():
                     if key != "cells":
@@ -273,6 +279,9 @@ def final_sources(run: Path, bundle: dict) -> dict:
 
     try:
         visit(bundle)
+        # A sheet that things were counted on has no quote, and the estimator opens it like a quoted page.
+        for ref in (r for t in bundle["tables"] if t["id"] == drawings.TABLE for row in t["rows"] for r in row["refs"]):
+            keep((ref["d"], ref["p"]), _sheet(run, attempt, ref))
     finally:
         # A standalone rebuild has no reading context to release the cached tender text.
         _located.cache_clear()

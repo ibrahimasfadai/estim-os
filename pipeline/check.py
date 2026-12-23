@@ -140,7 +140,7 @@ def _inside_numbers(raw, offset=0):
         previous, offset = token.end(), end
 
 
-def _build(ls, join_hyphen: bool, numbers=None):
+def _build(ls, join_hyphen: bool, numbers):
     text, owner, pos = "", [], []
     for i, line in enumerate(ls):
         t = _norm(line[4])

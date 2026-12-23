@@ -118,7 +118,7 @@ def test_a_possible_double_count_names_every_post_of_a_requirement():
     krav = [{"id": k, "text": "Montera uttag", "cat": "arbete", "refs": [ref(1)]} for k in ("K1", "K2")]
     draft = {"posts": posts, "krav": krav, "outline": [outline(1), outline(2)],
              "flags": [], "products": [], "tallies": [], "tables": []}
-    issue, = closing.conflicts(draft, {})
+    issue, = closing.conflicts(draft, {}, {})
     assert issue["posts"] == ["1.1", "2.1"]
 
 

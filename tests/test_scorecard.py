@@ -15,8 +15,9 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from reader import built, source  # noqa: E402
+from reader import answering, built, pdf, read_whole, source  # noqa: E402
 
+from ai_gateway.fake import ref, reply  # noqa: E402
 from eval.scorecard import FORMAT, HELD, digests, to_label  # noqa: E402
 from pipeline.read import records  # noqa: E402
 
@@ -948,6 +949,35 @@ def test_the_scorecard_does_not_judge_a_run_whose_result_does_not_come_from_its_
     assert out.returncode == 1 and cell(out, "run") == "no finished run"
     assert f"FAIL brf-test: run 20260101-000000 is not judged: {says}. Put its folder back" in out.stdout
     assert "no finished run in" not in out.stdout
+
+
+def older_shape(run: Path) -> None:
+    record = next((run / "calls").glob("*-frame.json"))
+    call = json.loads(record.read_text())
+    del call["request"]["generationConfig"]["responseSchema"]["properties"]["aside"]
+    record.write_text(json.dumps(call))
+    report = json.loads((run / "report.json").read_text())
+    (run / "report.json").write_text(json.dumps({**report, "calls": records(run)}))
+
+
+def other_settings(run: Path) -> None:
+    meta = json.loads((run / "run.json").read_text())
+    meta["settings"]["integrated"]["quality"] = False
+    (run / "run.json").write_text(json.dumps(meta))
+
+
+@pytest.mark.parametrize(("edit", "says"), [
+    (lambda run: None, None),
+    (older_shape, "step frame was asked for an answer of another shape than today's"),
+    (other_settings, "it was read with other settings than today's"),
+], ids=["today's reader", "an older shape", "other settings"])
+def test_a_reading_of_another_version_of_the_reader_is_not_judged(tmp_path, edit, says):
+    def change(run: Path) -> None:
+        houses = {f"Hus {i}.pdf": pdf([ref(i)["q"], "Angebud", "Pris kr"]) for i in (1, 2)}
+        edit(read_whole(tmp_path / "tender", run.with_name("30000101-000000"), houses, answering(reply)))
+    out = scorecard(tmp_path, {"brf-test": BASE}, "--check", change=change)
+    assert cell(out, "run") == ("20260101-000000" if says else "30000101-000000")
+    assert (f"FAIL brf-test: run 30000101-000000 is not judged: {says}." in out.stdout) == bool(says)
 
 
 # An invented result format: an example by a field, two on one, an object and a number, one in a comment of its own,

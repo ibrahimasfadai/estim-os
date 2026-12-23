@@ -83,7 +83,9 @@ made before it summed the thinking lacks that sum, so the lines come from the re
 
 A run is finished when its result was built from the records now in its calls/: report.json lists each record it was
 built from by its sha256, and pipeline/run.py builds a result only when each record's request carries the answers of
-the records before it. A run whose newest result is not built so, because a record was changed by hand, is not judged.
+the records before it. A run whose newest result is not built so, because a record was changed by hand, is not
+judged. Neither is a reading by another version of today's reader, one whose settings, or the shape of an answer it was
+asked for, are not today's.
 
 --check fails a step whose output is above NEAR_LIMIT of its limit: an answer cut at the limit stops the reading. It
 also compares each job with its entry in $ESTIM_DATA/eval/baseline.json. A count where higher is worse fails above its
@@ -125,6 +127,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from pipeline import evidence  # noqa: E402
 from pipeline.check import (  # noqa: E402
     cited_lines,
     code_count,
@@ -134,6 +137,7 @@ from pipeline.check import (  # noqa: E402
     quote_span,
 )
 from pipeline.read import records, step_of  # noqa: E402
+from pipeline.run import LIVE  # noqa: E402
 
 DATA = Path(os.environ.get("ESTIM_DATA") or "~/estim-os-data").expanduser()
 EVAL = DATA / "eval"
@@ -412,21 +416,38 @@ def reported(runs: Path, slug: str) -> list:
     return sorted(d for d in (runs / slug).glob("*") if (d / "report.json").is_file()) if (runs / slug).is_dir() else []
 
 
+def outdated(run: Path) -> str | None:
+    """Why another version of today's reader made the run, or None. The stored readings of the test tenders are of the
+    reader before it. They have no integrated settings and are judged as they stand."""
+    path = run / "run.json"
+    settings = json.loads(path.read_text())["settings"] if path.is_file() else {}
+    if not settings.get("integrated"):
+        return None
+    if any(settings.get(k) != v for k, v in LIVE.items()):
+        return "it was read with other settings than today's"
+    for name in records(run):
+        config = json.loads((run / "calls" / name).read_text())["request"].get("generationConfig")
+        if config and config["responseSchema"] not in evidence.SCHEMAS.values():
+            return f"step {step_of(name)} was asked for an answer of another shape than today's"
+    return None
+
+
 def mixed(run: Path) -> str | None:
-    """Why the result of run is not built from the records now in its calls/, naming the step, or None when it is."""
+    """Why the result of run is not judged, naming the step: it is not built from the records now in its calls/, or
+    another version of the reader made it. None when it is judged."""
     built = json.loads((run / "report.json").read_text()).get("calls")
     if built is None:
         return "its report.json lists no records, so what its result was built from is unknown"
     now = records(run)
     name = next((n for n in sorted(built.keys() | now.keys()) if built.get(n) != now.get(n)), None)
-    return None if name is None else (
+    return outdated(run) if name is None else (
         f"step {step_of(name)} has a record in calls/ that its result was not built from" if name not in built else
         f"step {step_of(name)} lacks the record its result was built from" if name not in now else
         f"step {step_of(name)} was asked again after its result was built")
 
 
 def finished(runs: Path, slug: str) -> list:
-    """The run folders of slug whose result was built from the records now in their calls/, oldest first."""
+    """The run folders of slug whose result is judged (mixed), oldest first."""
     return [d for d in reported(runs, slug) if not mixed(d)]
 
 

@@ -156,7 +156,7 @@ def _shared(row: dict, posts: dict) -> bool:
     return all((posts[n]["q"], posts[n]["unit"]) == (q, unit) for n in row["posts"])
 
 
-def conflicts(draft: dict, advice: dict, lines: dict | None = None) -> list:
+def conflicts(draft: dict, advice: dict, lines: dict) -> list:
     """A checked identity or corroborated disagreement is a question, never a decision to merge two rows."""
     posts = {p["nr"]: p for p in draft["posts"]}
     taken = defaultdict(list)
@@ -238,7 +238,7 @@ def conflicts(draft: dict, advice: dict, lines: dict | None = None) -> list:
     return issues
 
 
-def validate_contradictions(flags: list, lines: dict | None) -> None:
+def validate_contradictions(flags: list, lines: dict) -> None:
     """Two excerpts from the same printed characters cannot be the two sides of a contradiction."""
     views = {}
     for flag in flags:
@@ -252,7 +252,7 @@ def validate_contradictions(flags: list, lines: dict | None) -> None:
             continue
         # A pair may be disjoint even on the same line. Compare offsets in one common view.
         doc = refs[0]["d"]
-        pages = (lines or {}).get(doc, [])
+        pages = lines[doc]
         if any(MASK in r["q"] for r in refs):
             if doc not in views:
                 views[doc] = workbook_boxes(pages)
@@ -262,7 +262,7 @@ def validate_contradictions(flags: list, lines: dict | None) -> None:
                     for a, b in combinations(spans, 2)), "contradiction needs two separate occurrences")
 
 
-def validate_resolutions(issues: list, answer: dict, lines: dict | None = None) -> None:
+def validate_resolutions(issues: list, answer: dict, lines: dict) -> None:
     """Only flags can be added. One reasoned, source-linked flag per issue, even for the same pair of posts."""
     require(not (answer["checklist"] or answer["products"] or answer["tallies"]), "expected conflict flags only")
     flags = {f["id"]: f for f in answer["flags"]}

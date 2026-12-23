@@ -70,7 +70,8 @@ calculation does not use it.
 ## Measure a change
 
 A stopped reading pays again for each step whose request is another than the one its record holds. So first see which
-requests a change touches. Copy a finished run and let the sandbox go on in the copy:
+requests a change touches. Copy a finished run, under the same two last folder names, and let the sandbox go on in the
+copy:
 
 ```
 .venv/bin/python -I tools/sandbox.py <the copy> <the copy>

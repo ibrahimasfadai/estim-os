@@ -29,7 +29,7 @@ export default function Underlag() {
   const { at: file, back, go } = useFileAt()
   const openDoc = (ref: Ref) => go(ref)
   // a private reading keeps only its cited pages: a flag opens at its first kept one, and one with none opens nothing
-  const openFlag = (f: Flag) => { const r = f.refs.find((x) => keptPages(review, x.d)?.includes(x.p) ?? true); return r ? () => go(r, `f:${f.id}`, r) : undefined }
+  const openFlag = (f: Flag) => { const r = f.refs.find((x) => keptPages(review, x.d).includes(x.p)); return r ? () => go(r, `f:${f.id}`, r) : undefined }
 
   const docs = useMemo(() => orderGroups(b.docs).flatMap(([, ds]) => ds), [b])
   const rows = useMemo(() => {
@@ -40,11 +40,8 @@ export default function Underlag() {
       const open = d.pages.filter((pg, i) => !pg.duplicateOf && noPost.has(pageKey(d.id, i + 1))).length
       const nrs = postsOnDoc(b, d.id).filter((nr) => calc.posts[nr])
       const h = nrs.reduce((a, nr) => a + (calc.posts[nr].inTotal ? calc.posts[nr].h : 0), 0)
-      // a file opens at page 1; a private reading keeps only its cited pages, and a document none of whose pages it cites
-      // opens nowhere
-      const kept = keptPages(review, d.id)
-      const first = kept ? kept[0] ?? null : 1
-      return { d, c, open, n: nrs.length, h, first }
+      // a document none of whose pages the reading cites opens nowhere
+      return { d, c, open, n: nrs.length, h, first: keptPages(review, d.id)[0] ?? null }
     })
   }, [b, m, calc, docs, review])
   const unread = [

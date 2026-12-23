@@ -79,15 +79,13 @@ export function postsOnDoc(b: ProjectBundle, d: string): string[] {
   return [...out]
 }
 
-/** The pages of a document that a private reading keeps, its cited pages in order (api/review.py). Null where every page is kept. */
-export const keptPages = (review: Pick<Review, 'sources'> | null, d: string): number[] | null =>
-  review ? [...new Set(review.sources.filter((s) => s.d === d).map((s) => s.p))].sort((a, z) => a - z) : null
+/** The pages of a document that a private reading keeps, its cited pages in order (api/review.py). */
+export const keptPages = (review: Pick<Review, 'sources'>, d: string): number[] =>
+  [...new Set(review.sources.filter((s) => s.d === d).map((s) => s.p))].sort((a, z) => a - z)
 
-/** The page next to p in a direction, among the kept pages of a document of n pages, or null at its end. */
-export function stepPage(kept: number[] | null, n: number, p: number, dir: -1 | 1): number | null {
-  if (!kept) return p + dir >= 1 && p + dir <= n ? p + dir : null
-  return (dir > 0 ? kept.find((x) => x > p) : kept.findLast((x) => x < p)) ?? null
-}
+/** The page next to p in a direction, among the kept pages, or null at their end. */
+export const stepPage = (kept: number[], p: number, dir: -1 | 1): number | null =>
+  (dir > 0 ? kept.find((x) => x > p) : kept.findLast((x) => x < p)) ?? null
 
 /** A sheet of drawings: a page wider than it is tall. */
 export const onDrawing = (doc: Pick<Doc, 'id'>, m: Manifest, p: number) => (m.docs[doc.id]?.ar?.[p - 1] ?? 1.414) < 1

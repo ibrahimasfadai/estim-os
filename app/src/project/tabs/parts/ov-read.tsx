@@ -90,15 +90,14 @@ function useGoUnderlag() {
 }
 
 export function ReadCard() {
-  const { b, m, files, st } = useProject()
+  const { b, m, files } = useProject()
   const go = useGoTab()
   const toUnderlag = useGoUnderlag()
 
   const pages = useMemo(() => pageRows(b, m, files), [b, m, files])
-  const reviewed = Object.keys(st.pageReviewed).length
   const kravBy = kravRows(b.krav)
 
-  // what Anbud asks the client about: not an internal check, not code's count against the reading's
+  // what the client is asked about: not an internal check, not code's count against the reading's
   const asked = new Set(anbudLists(b).fragor.map((i) => i.sel))
   const saknas = b.flags.filter((f) => f.kind === 'saknas' && asked.has(`f:${f.id}`))
   const motstrid = b.flags.filter((f) => f.kind === 'motstrid' && asked.has(`f:${f.id}`))
@@ -121,7 +120,6 @@ export function ReadCard() {
             {pages.other > 0 && <Row n={pages.other} label="rör inte el" c={PAGE_C.other} onClick={() => go('underlag')} />}
             {pages.el > 0 && <Row n={pages.el} label="att kontrollera" c={PAGE_C.el} onClick={() => go('underlag')} />}
             {pages.image > 0 && <Row n={pages.image} label={pages.image === 1 ? 'skannad, behöver granskas' : 'skannade, behöver granskas'} c={PAGE_C.image} onClick={() => go('underlag')} />}
-            {reviewed > 0 && <Row n={reviewed} label={reviewed === 1 ? 'läst av dig' : 'lästa av dig'} c="#4A4870" onClick={() => go('underlag')} />}
           </div>
         </Col>
 

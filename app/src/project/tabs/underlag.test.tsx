@@ -1,32 +1,26 @@
 // bun test src/project/tabs/underlag.test.tsx
 // Underlag's one-file view (reference design §9 "One file"): a file opens at a page with its item's box dark, a link
-// from another tab leaves a way back (§7.5), and a private reading shows only the pages it keeps (api/review.py, cited).
+// from another tab leaves a way back (§7.5), and only the pages the reading keeps open (api/review.py, cited).
 // The tab is drawn to HTML with an invented project.
 // @ts-ignore bun:test types are not installed for the app tsconfig
 import { expect, test } from 'bun:test'
 import { renderToString } from 'react-dom/server'
 import { MemoryRouter, type InitialEntry } from 'react-router'
-import { invented, withCounts } from '../invented'
-import { computeCalc } from '../../lib/calc'
-import { emptyProj } from '../../state/store'
+import { answered, cited, invented, withCounts } from '../invented'
+import { reviewCalc } from '../../lib/calc'
 import type { ProjectBundle, Ref } from '../../types/bundle'
-import type { Cited, Review } from '../../types/review'
 import { ProjectContext, type ProjectCtx } from '../context'
-import { SourceViewer } from '../Kallpanel/SourceViewer'
 import { backLabel } from '../underlag'
 import Underlag from './Underlag'
 
 
-/** A private reading that cites pages 2 and 5 of El. */
-const review = { role: 'editor', sources: [2, 5].map((p) => ({ d: 'el', p, q: '', line: 0, endLine: 0, name: '', boxes: [], ar: 1.414, ocr: false }) as Cited) } as unknown as Review
 const doc = (id: string) => invented.docs.find((d) => d.id === id)!
 
 function draw(node: React.ReactNode, b: ProjectBundle, at: InitialEntry, own: Partial<ProjectCtx> = {}) {
-  const st = emptyProj()
   const ctx: ProjectCtx = {
-    id: b.meta.id, b, m: { id: b.meta.id, docs: {} }, files: null, st, calc: computeCalc(b, st),
+    id: b.meta.id, b, m: { id: b.meta.id, docs: {} }, files: null, calc: reviewCalc(b, answered(b)),
     doc: (d) => b.docs.find((x) => x.id === d), sel: null, select: () => {}, fold: () => {}, target: null, openRef: () => {},
-    review: null, edits: 'all', correct: () => {}, reload: async () => {}, saved: async () => null, ...own,
+    review: answered(b), edits: true, correct: () => {}, reload: async () => {}, saved: async () => null, ...own,
   }
   return renderToString(<MemoryRouter initialEntries={[at]}><ProjectContext.Provider value={ctx}>{node}</ProjectContext.Provider></MemoryRouter>)
 }
@@ -36,8 +30,9 @@ const arrows = (html: string) => ['Föregående sida', 'Nästa sida'].map((name)
 const tags = (html: string, focus: boolean) => [...html.matchAll(new RegExp(`data-focus="${focus}"[^>]*>(?:<span[^>]*>([^<]*)</span>)?`, 'g'))].map((m) => m[1]).filter(Boolean)
 const dark = (html: string) => tags(html, true)
 
-test('on a private reading the file select offers the files with kept pages, and the arrows step through those pages', () => {
-  const priv = (page: number) => draw(<Underlag />, invented, `/p/kv-tallen/underlag?doc=el&page=${page}`, { review, edits: 'quantity' })
+test('the file select offers the files with kept pages, and the arrows step through those pages', () => {
+  const review = { ...answered(invented), sources: [cited({ d: 'el', p: 2 }), cited({ d: 'el', p: 5 })] }
+  const priv = (page: number) => draw(<Underlag />, invented, `/p/kv-tallen/underlag?doc=el&page=${page}`, { review })
   const at2 = priv(2)
   expect(at2).toContain('>Allt underlag · ')
   expect(at2).toContain(`>${doc('el').name} · 33 sidor</option>`)
@@ -45,14 +40,6 @@ test('on a private reading the file select offers the files with kept pages, and
   expect(at2).toContain('Sida 2 av 33')
   expect(arrows(at2)).toEqual([false, true])
   expect(arrows(priv(5))).toEqual([true, false])
-
-  // a run this browser keeps offers every file and steps through every page, and no page shows thumbnails
-  const kept = draw(<Underlag />, invented, '/p/kv-tallen/underlag?doc=el&page=5')
-  expect(kept).toContain(`>${doc('af').name} · 28 sidor</option>`)
-  expect(kept).toContain(`>${doc('obj').name} · lista</option>`)
-  expect(arrows(kept)).toEqual([true, true])
-  expect(kept).not.toContain('aria-label="Sidor"')
-  expect(draw(<SourceViewer shown={{ d: 'el', p: 5 }} refs={[]} mode="narrow" pulse={false} />, invented, '/p/kv-tallen/moment')).not.toContain('aria-label="Sidor"')
 })
 
 test('a link from another tab opens the file at its page with the item dark and a way back', () => {

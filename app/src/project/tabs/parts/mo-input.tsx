@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { parseNum } from './ov-shared'
 
-export function NumInput({ value, onCommit, format, width = 84, testId, label, placeholder, missing, suffix, style }: {
+export function NumInput({ value, onCommit, format, width = 84, testId, label, placeholder, missing, style }: {
   value: number | null
   onCommit: (v: number | null) => void
   format: (v: number) => string
@@ -11,7 +11,6 @@ export function NumInput({ value, onCommit, format, width = 84, testId, label, p
   label: string
   placeholder?: string
   missing?: boolean
-  suffix?: string
   style?: CSSProperties
 }) {
   const shown = value == null ? '' : format(value)
@@ -33,7 +32,7 @@ export function NumInput({ value, onCommit, format, width = 84, testId, label, p
     else if (v != null) onCommit(v)
   }
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: suffix && suffix.length === 1 ? 4 : 6 }} onClick={(e) => e.stopPropagation()}>
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }} onClick={(e) => e.stopPropagation()}>
       <input
         ref={ref}
         className="in num"
@@ -53,7 +52,6 @@ export function NumInput({ value, onCommit, format, width = 84, testId, label, p
         }}
         style={{ width, height: 32, padding: width < 50 ? '0 6px' : '0 9px', textAlign: 'right', fontSize: 13.5, borderRadius: 10, ...(missing ? { borderColor: 'transparent', boxShadow: 'inset 0 0 0 1.5px #D39484', background: '#FBF7F5' } : {}), ...style }}
       />
-      {suffix && <span style={{ fontSize: 13, color: 'var(--ink-2)', minWidth: suffix.length === 1 ? 0 : 14 }}>{suffix}</span>}
     </span>
   )
 }

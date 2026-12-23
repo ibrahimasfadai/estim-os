@@ -1,5 +1,5 @@
 // Owner: U1. A dropped folder, zip or set of files as the tender to upload: each file with its path in the tender
-// folder, and the name and slug the new project gets. A zip goes as it is; the pipeline unpacks it.
+// folder, and the name the new project gets. A zip goes as it is; the pipeline unpacks it.
 
 export const baseName = (p: string) => p.split('/').pop() ?? p
 const KINDS: Record<string, string> = { pdf: 'PDF', doc: 'Word', docx: 'Word', xls: 'Excel', xlsx: 'Excel', csv: 'Excel', dwg: 'Ritning', zip: 'ZIP' }
@@ -69,13 +69,4 @@ function finish(raw: Picked[]): Drop {
   }
   const one = files.length === 1 ? files[0].path : ''
   return { files, name: (one.toLowerCase().endsWith('.zip') ? one.slice(0, -4) : '') || 'Nytt projekt' }
-}
-
-/** A slug the API takes (1 to 63 of a-z, 0-9 and -) from a project's name, not one of `taken`: the name in plain
- * letters, then -2, -3 ... after it. */
-export function slugFor(name: string, taken: ReadonlySet<string>): string {
-  const base = name.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 56).replace(/^-+|-+$/g, '') || 'projekt'
-  let slug = base
-  for (let n = 2; taken.has(slug); n++) slug = `${base}-${n}`
-  return slug
 }

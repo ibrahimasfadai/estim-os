@@ -39,8 +39,7 @@ PARTS = {
     "api/serve.py": ["api/serve.py"],
     "api/, the rest": ["api/__init__.py", "api/backup.py", "api/identity.py", "api/objects.py",
                        "api/postgres.py", "api/private.py", "api/reading.py", "api/recovery.py",
-                       "api/review.py", "api/staging.py",
-                       "api/store.py", "api/uploads.py", "api/wake.py", "api/worker.py"],
+                       "api/review.py", "api/staging.py", "api/uploads.py", "api/wake.py", "api/worker.py"],
     "ai_gateway/": ["ai_gateway/serve.py"],
 }
 TRUSTED = "estim-os-agent[bot]"    # the app tools/as-agent.sh acts as, besides the owner

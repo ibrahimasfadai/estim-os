@@ -1,30 +1,7 @@
 // bun test src/app/upload.test.ts
 // @ts-ignore bun:test types are not installed for the app tsconfig
 import { expect, test } from 'bun:test'
-import { filesFromDrop, filesFromInput, slugFor } from './upload'
-
-/** The API's rule for a slug (api/reading.py SLUG). */
-const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/
-const none = new Set<string>()
-
-test('a folder name becomes a slug the API takes, whatever its letters', () => {
-  expect(slugFor('Brf Lönnen', none)).toBe('brf-lonnen')
-  expect(slugFor('Kv. Venus – förfrågningsunderlag 2026/12', none)).toBe('kv-venus-forfragningsunderlag-2026-12')
-  expect(slugFor('ÅÄÖ', none)).toBe('aao')
-  for (const name of ['___', '', '–', '.hidden', 'Møller & Søn', '-Brf-', 'a'.repeat(300), `${'x'.repeat(55)} y`]) {
-    expect(slugFor(name, none)).toMatch(SLUG)
-  }
-  expect(slugFor('___', none)).toBe('projekt')
-})
-
-test('a name that is taken gets the next free number, within the length the API takes', () => {
-  expect(slugFor('Brf Lönnen', new Set(['brf-lonnen']))).toBe('brf-lonnen-2')
-  expect(slugFor('Brf Lönnen', new Set(['brf-lonnen', 'brf-lonnen-2']))).toBe('brf-lonnen-3')
-  const long = 'a'.repeat(300)
-  const taken = new Set(Array.from({ length: 120 }, (_, i) => (i ? `${'a'.repeat(56)}-${i + 1}` : 'a'.repeat(56))))
-  expect(slugFor(long, taken)).toMatch(SLUG)
-  expect(taken.has(slugFor(long, taken))).toBe(false)
-})
+import { filesFromDrop, filesFromInput } from './upload'
 
 const chosen = (paths: string[]) => paths.map((p) => Object.defineProperty(new File(['x'], p.split('/').pop()!), 'webkitRelativePath', { value: p })) as unknown as FileList
 

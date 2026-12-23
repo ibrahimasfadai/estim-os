@@ -9,13 +9,13 @@ import { roomTable } from './parts/mo-rooms'
 import { DRAWN } from '../../lib/drawn'
 
 export default function Mangder() {
-  const { b, review } = useProject()
+  const { b } = useProject()
   // the room table is shown as "Mängder", with the count conflicts under it
   const rum = roomTable(b.tables)
   const recon = rum ? countFlags(b.flags) : []
-  // a private reading leaves out the pipeline's register of measures without a post (closing.py), which the reference
-  // design does not have and whose column only says to check them. MaDrawn shows the drawings' counts
-  const tables = b.tables.filter((t) => t !== rum && t.id !== DRAWN && !(review && t.id.startsWith('observations')))
+  // the pipeline's register of measures without a post (closing.py) is left out: the reference design does not have it,
+  // and its column only says to check them. MaDrawn shows the drawings' counts
+  const tables = b.tables.filter((t) => t !== rum && t.id !== DRAWN && !t.id.startsWith('observations'))
   const empty = tables.length === 0 && !rum && !b.tables.some((t) => t.id === DRAWN)
   return (
     <div style={MAIN}>

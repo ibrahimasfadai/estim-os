@@ -13,7 +13,7 @@ from client import Client
 from psycopg import sql
 from standin_identity import PROJECT
 from test_managed_service import action, status, workbook
-from test_membership import ROOT, assign, firm, member, replica, sign_in, tender
+from test_membership import ROOT, assign, firm, member, replica, sign_in
 
 from api import backup, recovery
 from tools import originals
@@ -77,7 +77,7 @@ def test_a_restored_backup_opens_the_approved_estimate_for_those_who_still_have_
 
 
 def test_a_tender_that_is_not_managed_stops_the_backup_and_a_deleted_one_is_left_out(owner, tmp_path):
-    slug = tender(owner, tmp_path, firm(owner))
+    slug, = owner.execute("INSERT INTO tenders (firm, name) VALUES (%s,'Demo') RETURNING id", (firm(owner),)).fetchone()
     with pytest.raises(backup.RecoveryError, match="not managed"):
         originals.mirror(owner, PROJECT, tmp_path / "objects")
     alert = recover(owner, "backup", tmp_path, "--output", tmp_path / "archive", expected=1)

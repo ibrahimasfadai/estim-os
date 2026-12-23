@@ -9,9 +9,7 @@ import { StatusGlyph } from '../../../ui/StatusGlyph'
 import { refsOf, useProject } from '../../context'
 import { useOpenInUnderlag } from '../../underlag'
 import { keptPages, onDrawing } from '../../../viewers/pageIndex'
-import { COUNTS } from '../../../lib/marks'
-import { useGuides } from '../../../viewers/data'
-import { CardHead, GuideMark, PostChip, SEL_BG, rowKeys } from './an-ui'
+import { CardHead, PostChip, SEL_BG, rowKeys } from './an-ui'
 
 type Sort = { k: string; dir: 1 | -1 } | null
 
@@ -23,7 +21,7 @@ export function useOpenRow() {
   return (key: string, posts: string[] = []) => {
     const r = refsOf(b, key)[0]
     const doc = r && b.docs.find((d) => d.id === r.d)
-    if (doc && onDrawing(doc, m, r.p) && (keptPages(review, r.d)?.includes(r.p) ?? true)) toUnderlag(r, posts[0] ? `p:${posts[0]}` : key)
+    if (doc && onDrawing(doc, m, r.p) && keptPages(review, r.d).includes(r.p)) toUnderlag(r, posts[0] ? `p:${posts[0]}` : key)
     else select(key)
   }
 }
@@ -31,10 +29,8 @@ export function useOpenRow() {
 const cellText = (v: string | number | undefined) => (v == null ? '' : typeof v === 'number' ? fmtNum(v, Number.isInteger(v) ? 0 : 1) : v)
 
 export function MaTable({ t, maxRows }: { t: Table; maxRows?: number }) {
-  const { id, sel } = useProject()
+  const { sel } = useProject()
   const openRow = useOpenRow()
-  const guides = useGuides(id)
-  const guided = t.id === COUNTS ? guides?.counts ?? {} : {}
   const [sort, setSort] = useState<Sort>(null)
   const [all, setAll] = useState(false)
   // Wide registers (many columns) go dense: one line per row, glyph-only status, no post chips.
@@ -89,7 +85,7 @@ export function MaTable({ t, maxRows }: { t: Table; maxRows?: number }) {
                 style={{ display: 'grid', gridTemplateColumns: grid, gap, alignItems: 'center', padding: dense ? '9px 16px' : '11px 18px', borderBottom: '1px solid var(--row)', fontSize: dense ? 12.5 : 13.5, cursor: 'pointer', ...(on ? SEL_BG : null) }}>
                 {t.cols.map((c) => (
                   <span key={c.k} className={c.num ? 'num' : undefined} title={dense && !c.num ? String(r.cells[c.k] ?? '') : undefined} style={{ textAlign: c.num ? 'right' : 'left', color: 'var(--ink)', minWidth: 0, lineHeight: 1.4, overflowWrap: 'break-word', hyphens: 'auto', ...(dense && !c.num ? { display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' } : null) }}>
-                    {c.k === 'n' && guided[r.id] && r.cells.n != null && <><GuideMark sel={key} why={guided[r.id]} /> </>}{cellText(r.cells[c.k])}
+                    {cellText(r.cells[c.k])}
                   </span>
                 ))}
                 {hasPosts && (

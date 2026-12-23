@@ -918,7 +918,7 @@ def test_the_mutate_step_lists_the_fault_no_test_caught_by_its_line_and_change(t
 
 
 def test_the_mutate_step_is_red_and_counts_nothing_when_mutmut_stops_after_planting_its_faults(tmp_path):
-    """mutmut stops at its clean run, as it does on a test that fails only under it (tests/test_upload.py's race did),
+    """mutmut stops at its clean run, as it does on a test that fails only under it (a race in a test did),
     with its faults and their tests already written: the step is red, so the night is not counted and Claude is not
     run on a list of faults no test ran."""
     done = tiny(tmp_path, 'pytest_add_cli_args_clean_run = ["-k", "no_test_has_this_name"]\n')

@@ -2,38 +2,30 @@
  * What the app may claim. It shows a pipeline result to an estimator, and nothing on screen may be false or invented.
  * Screens ask this module.
  */
-import { privateSession } from '../projects'
 import type {
-  AnbudField, Flag, FlagKind, Krav, Post, Product, ProjectBundle, Ref, RuntimeLvl, Table,
+  Flag, FlagKind, Krav, Post, Product, ProjectBundle, Ref, RuntimeLvl, Table,
 } from '../types/bundle'
 import type { CalcResult, PostCalc } from '../types/calc'
 import type { Review } from '../types/review'
 import { LV, type GlyphKind } from '../ui/level'
 import type { FileCheck } from '../app/reading'
-import type { Signoff } from '../state/store'
-import { fmtNum, plural } from './format'
+import { plural } from './format'
 
 /** Where a post's time per unit comes from, in the reference design's words (map §8.2). */
 export const tSource = () => 'estims schablon'
-/** Nothing marks a pipeline result ready to send. */
-export const RESULT_STATUS = 'Under kalkyl'
-/** A post of a private result whose quantity holds its download back until it is filled in (api/review.py, calculate:
+/** A post whose quantity holds the download back until it is filled in (api/review.py, calculate:
  * missing): one that counts, not a percentage, and SM or with no quantity above zero, whole on a whole unit. */
 const missingQty = (p: Pick<Post, 'outside' | 'lvl' | 'unit' | 'q'>) => !p.outside && p.lvl !== 'EXT' && p.unit !== '%'
   && (p.lvl === 'SM' || p.q == null || p.q <= 0 || (p.unit.trim().toLowerCase() === 'st' && p.q % 1 !== 0))
-/** A project's next step in the list, and on Start after its name: what is left to complete before the tender, or,
- * with nothing open, D18 a's words on a private result and elsewhere a word that is not a finished calculation. A
- * private result leaves what Komplettera lists (D51 b): the quantities it was read without and the krav
- * without a post. A quantity filled in later still counts here, since the list has only the stored result. Any other
- * result leaves its missing documents, conflicts and krav without a post or with a question. A result with posts
- * estim could not count says that first: it is never complete. */
-export function nextStep(b: Pick<ProjectBundle, 'flags' | 'krav' | 'posts'>, priv = privateSession()) {
+/** A project's next step in the list, and on Start after its name: what is left to complete before the tender, as
+ * Komplettera lists it (D51 b): the quantities the tender was read without and the krav without a post, or, with nothing
+ * open, D18 a's words. A quantity filled in later still counts here, since the list has only the stored result. A
+ * result with posts estim could not count says that first: it is never complete. */
+export function nextStep(b: Pick<ProjectBundle, 'krav' | 'posts'>) {
   const partial = hasCalc(b) ? partialText(b) : 'Läsningen stannade'
   if (partial) return { open: true, text: partial }
-  const n = priv
-    ? b.posts.filter(missingQty).length + b.krav.filter((k) => kravKey(k) === 'utan').length
-    : b.flags.filter((f) => f.kind === 'saknas' || f.kind === 'motstrid').length + b.krav.filter((k) => kravOpen(k)).length
-  return { open: n > 0, text: n ? `${n} att komplettera` : priv ? 'Komplett, redo att skicka' : 'Inga öppna punkter' }
+  const n = b.posts.filter(missingQty).length + b.krav.filter((k) => kravKey(k) === 'utan').length
+  return { open: n > 0, text: n ? `${n} att komplettera` : 'Komplett, redo att skicka' }
 }
 
 /* ---------------------------------------------------------------- post facts */
@@ -62,9 +54,9 @@ export function origin(lvl: RuntimeLvl, q?: number | null, colleague = false): O
   if (q === null || lvl === 'SM') return LV.SM
   return lvl === 'B' || lvl === 'R' || lvl === 'A' ? LV[lvl] : undefined
 }
-/** On a private reading: the post's last correction was made by someone other than the person logged in. */
-export function byColleague(review: Pick<Review, 'history'> | null | undefined, nr: string, me: string | undefined): boolean {
-  const last = review?.history.findLast((e) => e.nr === nr)
+/** The post's last correction was made by someone other than the person logged in. */
+export function byColleague(review: Pick<Review, 'history'>, nr: string, me: string | undefined): boolean {
+  const last = review.history.findLast((e) => e.nr === nr)
   return !!last && last.who !== me
 }
 
@@ -123,25 +115,13 @@ export function kravKey(k: Pick<Krav, 'status' | 'posts' | 'cat'>): KravKey {
 }
 /** The status of a requirement the reading set aside: it has a reason (why) that no post of the calculation takes it. */
 export const SET_ASIDE = 'Inte i kalkylen'
-/** Krav still open before the tender: without a post, or a question to the client. */
-export const kravOpen = (k: Pick<Krav, 'status' | 'posts' | 'cat'>) => { const s = kravKey(k); return s === 'utan' || s === 'fraga' }
-
-/** The estimator's sign-offs, counted over the rows on the list: never a share of the tender. */
-export interface SignCount { rows: number; signed: number; wrong: number }
-export function signCount(krav: Pick<Krav, 'id'>[], signoff: Record<string, Signoff> = {}): SignCount {
-  const s = krav.map((k) => signoff[k.id]).filter((v) => v != null)
-  return { rows: krav.length, signed: s.length, wrong: s.filter((v) => !v.ok).length }
-}
-/** "Signerade 3 av 12 rader · 1 stämmer inte". */
-export const signText = (c: SignCount) => `Signerade ${fmtNum(c.signed)} av ${plural(c.rows, 'rad', 'rader')}${c.wrong ? ` · ${fmtNum(c.wrong)} stämmer inte` : ''}`
-
-/* ---------------------------------------------------------------- Anbud */
+/* ---------------------------------------------------------------- questions and risks */
 
 /** What a flag kind is called wherever a flag is shown. */
 export const FLAG_KIND: Record<FlagKind, [label: string, glyph: GlyphKind]> = { saknas: ['Saknas i underlaget', 'x'], motstrid: ['Går isär', 'half'], notering: ['Notering', 'ring'] }
 
 /**
- * Anbud's two lists, decided by typed fields alone and never by the text: what is missing or disagrees is asked of
+ * The two lists of Frågor och risker, decided by typed fields alone and never by the text: what is missing or disagrees is asked of
  * the client. The estimator handles internal checks and disputed counts. A note is written into the offer as a
  * reservation, and a requirement that reads as a question (kravKey) is asked too.
  */
@@ -149,13 +129,6 @@ export type AnbudList = 'fragor' | 'forbehall'
 const FLAG_LIST: Record<FlagKind, AnbudList> = { saknas: 'fragor', motstrid: 'fragor', notering: 'forbehall' }
 /** `n` is the item's number in its list, from 1, the one numbering of `Fråga {n}` and `Risk {n}` (map §10, §16). */
 export interface AnbudItem { sel: string; label: string; glyph: GlyphKind; title: string; desc?: string; refs: Ref[]; n: number }
-
-/** The checker assigns checkbox IDs to questions that have a source but no input cell. */
-export function formQuestions(flags: Flag[]): AnbudItem[] {
-  return flags.filter((f) => f.internal && f.id.startsWith('checkbox-')).map((f, i) => ({
-    sel: `f:${f.id}`, label: 'Internt', glyph: 'ring', title: f.title, desc: f.desc, refs: f.refs, n: i + 1,
-  }))
-}
 
 /** The conflict pipeline/check.py adds where code's count of a line differs from the reading's, `count-<nr>`: the
  * estimator settles it on the drawing, so the client is not asked. */
@@ -172,15 +145,6 @@ export function anbudLists(b: Pick<ProjectBundle, 'flags' | 'krav'>): Record<Anb
   for (const k of b.krav) if (kravKey(k) === 'fraga') out.fragor.push({ sel: `k:${k.id}`, label: 'Leveranskrav', glyph: 'half', title: k.text, refs: k.refs, n: out.fragor.length + 1 })
   return out
 }
-
-/**
- * Who fills a field of the tender form. The pipeline fills a field (kind readonly, its value and
- * valueSrc) only with an answer whose quote it checked, and never a price or a percentage; every other field is the
- * estimator's.
- */
-export type FieldFill = 'tender' | 'you'
-export const FIELD_FILL: Record<FieldFill, string> = { tender: 'Ifyllt ur underlaget', you: 'Du fyller i' }
-export const fieldFill = (f: Pick<AnbudField, 'kind'>): FieldFill => (f.kind === 'readonly' ? 'tender' : 'you')
 
 /* ---------------------------------------------------------------- Inköpslista */
 
@@ -200,11 +164,6 @@ export function unknownPosts(b: Pick<ProjectBundle, 'posts'>, calc: CalcResult):
 /** Översikt's flag for the posts the hours total leaves out, in the design's words (map §8.2): "1 post saknar
  * mängd". */
 export const unknownText = (n: number) => `${plural(n, 'post saknar', 'poster saknar')} mängd`
-/** In the Excel: what the total leaves out. null when nothing is left out. */
-export function leftOutNote(b: Pick<ProjectBundle, 'posts'>, calc: CalcResult): string | null {
-  const n = unknownPosts(b, calc).length
-  return n ? `utan ${plural(n, 'post', 'poster')} med okänd mängd` : null
-}
 /** The posts whose hours count in the total and rest on an assumed quantity (level A), in bundle order: the hours
  * the bar shows as assumed. A quantity the estimator set is level I; a time alone leaves the level. */
 export const assumedPosts = (b: Pick<ProjectBundle, 'posts'>, calc: CalcResult) =>

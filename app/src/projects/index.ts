@@ -1,6 +1,5 @@
 import type { Manifest, ProjectBundle, ProjectId } from '../types/bundle'
-import type { FileCheck, JobState, RunState, RunStatus } from '../app/reading'
-import type { Preview } from '../app/preview'
+import type { FileCheck, JobState, RunState } from '../app/reading'
 import type { Bid } from '../app/bid'
 
 // The app's own origin serves the API and the results (api/serve.py): serve.py itself in a deploy, vite's proxy in ./dev.
@@ -18,7 +17,6 @@ export function sessionMap<K, V>() {
 }
 
 let session: { id: string; expired: () => void; controller: AbortController } | undefined
-export const privateSession = () => session !== undefined
 export function bindSession(id: string, expired: () => void) {
   if (id !== session?.id) session = { id, expired, controller: new AbortController() }
 }
@@ -45,14 +43,8 @@ export function endSession() {
  * A refused change or delete of a project the person can open moves without it. */
 export const REFUSED = 'estim:refused'
 
-/** A 401 from the backend takes the person to log in, and back to this page after. */
-function signIn(status: number) {
-  if (status === 401 && !SIGNED_OUT.includes(location.pathname)) {
-    if (session) return endSession()
-    location.assign(logInHere())
-  }
-}
-/** fetch for the backend. A 403 leaves for `denied`; null stays, for a page of a project already open (D62). */
+/** fetch for the backend. A 401 takes the person to log in, and back to this page after. A 403 leaves for `denied`; null
+ * stays, for a page of a project already open (D62). */
 export async function api(url: string, init?: RequestInit, denied: '/projekt' | '/nytt?avslutad' | null = '/projekt'): Promise<Response> {
   const headers = new Headers(init?.headers)
   const tab = session
@@ -68,62 +60,31 @@ export async function api(url: string, init?: RequestInit, denied: '/projekt' | 
     if (denied === '/projekt' && read) sessionStorage.setItem(REFUSED, '1')
     leave(denied)
   }
-  signIn(r.status)
+  if (r.status === 401 && !SIGNED_OUT.includes(location.pathname)) {
+    if (session) endSession()
+    else location.assign(logInHere())
+  }
   return r
 }
 
-/** One entry of GET /api/projects: a project with a finished run, a private reading that is done, one whose reading
- * has not finished, or a private upload whose files are not all sent. `removable`: the server lets this person remove
- * it. `bid`: the private API's bid status, null when none was set. */
+/** One entry of GET /api/projects: a reading that is done, one that has not finished, or an upload whose files are not
+ * all sent. `removable`: the server lets this person remove it. `bid`: the bid status, null when none was set. */
 interface Access { firm?: string; role?: 'viewer' | 'editor' | 'owner'; bid?: Bid | null }
-export interface Finished extends Access { id: ProjectId; name: string; run_id: string; addedAt: string; removable: boolean; posts: number; hours: number; changes: number }
-/** A private reading that is done opens as a finished run does. The server calculates its figures (api/review.py), and
- * its client, place and tender date are the result's. */
+/** A reading that is done. The server calculates its figures (api/review.py), and its client, place and tender date are
+ * the result's. */
 export interface Delivered extends Access { id: ProjectId; name: string; run_id: string; addedAt: string; removable: boolean; managed: true; client: string; place: string; deadline: string }
 export interface Unfinished extends Access { id: ProjectId; name: string; run_id: string; addedAt: string; removable: boolean; reading: RunState }
 export interface Unsent extends Access { id: ProjectId; name: string; run_id: null; addedAt: string; removable: boolean; upload: 'open' }
-export type Listed = Finished | Delivered | Unfinished | Unsent
+export type Listed = Delivered | Unfinished | Unsent
 export const isDelivered = (p: Listed): p is Delivered => 'managed' in p
 export const isUnfinished = (p: Listed): p is Unfinished => 'reading' in p
 export const isUnsent = (p: Listed): p is Unsent => 'upload' in p
 // A stalled connection must retire live progress just as a failed request does.
 const statusTimeout = () => AbortSignal.timeout(15_000)
-export const listProjects = (): Promise<Listed[]> => getJson('/api/projects', undefined, statusTimeout())
+export const listProjects = (): Promise<Listed[]> => getJson('/api/projects', statusTimeout())
 
 export const runPath = (slug: string, run: string) => `/api/projects/${encodeURIComponent(slug)}/runs/${encodeURIComponent(run)}`
-/** A new project from a tender's files, each under its path in the tender folder (POST /api/projects/<slug>). `sent`
- * is told the part of the bytes sent, from 0 to 1, as it grows; fetch tells none, so XMLHttpRequest sends it. The
- * status, and the run id once its reading has started (202); 409 when the slug is taken. 0 when nothing answered. */
-export function uploadTender(slug: string, name: string, files: { path: string; file: File }[], sent: (part: number) => void): Promise<{ status: number; run_id?: string }> {
-  const body = new FormData()
-  for (const f of files) body.append('file', f.file, f.path)
-  return new Promise((done) => {
-    const x = new XMLHttpRequest()
-    x.upload.onprogress = (e) => { if (e.lengthComputable && e.total) sent(e.loaded / e.total) }
-    x.onloadend = () => {
-      signIn(x.status)
-      try {
-        done({ status: x.status, run_id: x.status === 202 ? (JSON.parse(x.responseText) as { run_id: string }).run_id : undefined })
-      } catch {
-        done({ status: 0 })
-      }
-    }
-    try {
-      x.open('POST', `/api/projects/${encodeURIComponent(slug)}?name=${encodeURIComponent(name)}`)
-      x.send(body)
-    } catch {
-      done({ status: 0 })
-    }
-  })
-}
-/** Only the open reading asks for tender text. Other screens poll for progress alone. */
-export async function runStatus(slug: string, run: string, version?: string) {
-  let attempt: string | undefined
-  const url = runPath(slug, run) + (version ? `?preview=${encodeURIComponent(version)}` : '')
-  const s = await getJson<RunStatus & { preview?: Preview | string }>(url, (r) => { attempt = r.headers.get('X-Reading-Attempt') ?? undefined }, statusTimeout())
-  return { ...s, attempt }
-}
-/** A private reading as GET /api/projects/<slug>/runs/<run_id> answers it (api/uploads.py, job). `read` is the pages read
+/** A reading as GET /api/projects/<slug>/runs/<run_id> answers it (api/uploads.py, job). `read` is the pages read
  * so far by file name; `step` the named step the reading has reached once its files are read. */
 export interface Progress {
   state: JobState
@@ -147,28 +108,19 @@ export interface Progress {
   files: FileCheck[] | null
 }
 
-export const jobStatus = (slug: string, run: string) => getJson<Progress>(runPath(slug, run), undefined, statusTimeout())
-
-export const previewPage = (preview: Preview, d: string, p: number) =>
-  `${runPath(preview.slug, preview.run_id)}/preview/page?${new URLSearchParams({ attempt: preview.attempt, d, p: String(p) })}`
+export const jobStatus = (slug: string, run: string) => getJson<Progress>(runPath(slug, run), statusTimeout())
 /** Cancel or continue a reading; the status the API answered, 0 when nothing answered. */
-export const runAction = (slug: string, run: string, act: 'cancel' | 'retry', attempt: string): Promise<number> =>
-  // Starting a reader can take up to 60 seconds (api/reading.py).
-  api(`${runPath(slug, run)}/${act}`, { method: 'POST', headers: { 'X-Reading-Attempt': attempt }, signal: AbortSignal.timeout(75_000) }).then((r) => r.status, () => 0)
+export const runAction = (slug: string, run: string, act: 'cancel' | 'retry'): Promise<number> =>
+  api(`${runPath(slug, run)}/${act}`, { method: 'POST', signal: AbortSignal.timeout(75_000) }).then((r) => r.status, () => 0)
 
 /** Remove a project and all the server keeps of it (DELETE /api/projects/<slug>): 204 when removed, 404 when there was
  * nothing, 409 while it is read; 0 when nothing answered. */
 export const deleteProject = (slug: string): Promise<number> =>
   api(`/api/projects/${encodeURIComponent(slug)}`, { method: 'DELETE' }).then((r) => r.status, () => 0)
 
-const runs = sessionMap<ProjectId, string>()
-/** The run a backend bundle came from (X-Run-Id). Every change names it. */
-export const runOf = (id: ProjectId) => runs.get(id)
-
-async function getJson<T>(url: string, onOk?: (r: Response) => void, signal?: AbortSignal): Promise<T> {
+async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
   const r = await api(url, { signal })
   if (!r.ok) throw new Error(`${r.status} ${url}`)
-  onOk?.(r)
   return r.json()
 }
 /** Cached per id; a failed load is forgotten so the next call asks again. */
@@ -179,7 +131,7 @@ function cached<T>(cache: Map<ProjectId, Promise<T>>, id: ProjectId, load: () =>
 const cache = sessionMap<ProjectId, Promise<ProjectBundle>>()
 /** The header, sidebar and open project share this request. Retry a lost result once for all three. */
 async function backendBundle(id: ProjectId): Promise<ProjectBundle> {
-  const read = () => getJson<ProjectBundle>(`/api/projects/${encodeURIComponent(id)}`, (r) => runs.set(id, r.headers.get('X-Run-Id') ?? ''), statusTimeout())
+  const read = () => getJson<ProjectBundle>(`/api/projects/${encodeURIComponent(id)}`, statusTimeout())
   try { return await read() } catch {
     await new Promise((resolve) => setTimeout(resolve, 1000))
     return read()
@@ -196,16 +148,10 @@ export function loadManifest(id: ProjectId): Promise<Manifest> {
 export function forgetLoaded(id: ProjectId) {
   cache.delete(id)
   mcache.delete(id)
-  runs.delete(id)
 }
 /** Asset URLs by convention (pipeline output). Pages are 1-based. */
 export const asset = {
   page: (id: ProjectId, doc: string, p: number) => `/b/${id}/pages/${doc}-${p}.webp`,
-  lines: (id: ProjectId, doc: string) => `/b/${id}/lines/${doc}.json`,
   /** The file check the result was built with (pipeline/README.md, b/files.json); a result built before has none. */
   files: (id: ProjectId) => `/b/${id}/files.json`,
-  /** The pages that overlap that the result was built with (pipeline/README.md, b/overlaps.json); a result built before has none. */
-  overlaps: (id: ProjectId) => `/b/${id}/overlaps.json`,
-  /** The guide counts and the posts that rest on them (pipeline/README.md, b/guides.json); a result built before has none. */
-  guides: (id: ProjectId) => `/b/${id}/guides.json`,
 }

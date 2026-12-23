@@ -13,36 +13,21 @@ ESTIM_API=http://127.0.0.1:8787 bun run dev
 
 A 401 from the backend takes the person to `/logga-in` and back to the page after, if it is a page of this site. There
 "Välj lösenord" asks Google to mail the email typed above it the link to its page that sets a password. A page shows
-only the still estim mark until the server says who is logged in. The sidebar shows the email of who is logged in, with Logga ut, and a
-sign-off on Leveranskrav and a comment on a post in Kalkyl show the email of who made it. Logga ut goes to `/logga-in`
-only when the server has ended the session, and the log-in screen clears what the browser holds of projects. A page the
-browser kept for Back is loaded anew. See Accounts in `api/README.md`.
+only the still estim mark until the server says who is logged in. The sidebar shows the email of who is logged in, with
+Logga ut. Logga ut goes to `/logga-in` only when the server has ended the session, and the log-in screen clears what the
+browser holds of projects. A page the browser kept for Back is loaded anew. See Accounts in `api/README.md`.
 
-Each change to overrides, settings, reviewed, pageReviewed, anbud, checklist, missing, signoff or notes goes to
-`POST /api/projects/<id>/changes`, which stores it as made by the person logged in. A change the server has not stored
-waits in localStorage (`estim:sync`) with the email of who made it, and only that person's session sends it again, with
-the same id, so one browser can be used by two people in turn.
+A quantity the estimator changes goes to `POST /api/projects/<id>/runs/<run>/review/correct`. The server stores it,
+calculates every figure anew and answers with them (`api/review.py`), and `src/lib/calc.ts` adds them up for the screens.
+The browser keeps the layout (`estim:live`) and which results it has opened (`estim.summary.*`), and nothing of a tender.
 
-Nytt projekt sends a dropped tender folder to `POST /api/projects/<slug>` and opens the project on its wait screen,
-which reads `GET /api/projects/<slug>/runs/<run_id>` each second until the result opens. A project being read or
-stopped is listed by the API, so it is found again after the tab is closed. While the files go, the wait screen says
-the percent of them sent. The tab's title says that a reading runs, with the project's name, and how it ended until
-its project is open in the tab the estimator looks at (`src/app/ends.ts`, `e2e/reading.spec.ts`).
-`src/app/reading.ts` turns the run's events and file check into the Swedish the screen says. A result reads the file
-check it was built with, `b/<id>/files.json`, and Översikt and Underlag say which files were not read and why, in the
-words of the wait screen; Underlag also names each file whose drawing pages were read from the picture, and each file
-read from the picture with no text found on any page. In private mode the wait screen is
-`src/screens/ManagedReading.tsx`, and `src/app/progress.ts` says what its cards show.
-
-During an ordinary upload, Preliminär kravlista can appear while other documents are still being read. The
-estimator can open the highlighted passage behind a work or material requirement. The highlight locates the
-quote. The estimator still needs to judge what it means. The page count tracks text the reader has processed.
-The integrated reader can also show Preliminära mängder with suggested counts and their basis. An unknown
-count reads “Okänt antal”. These lists are read-only and disappear when the reading stops.
-
-If contact is lost, the wait screen labels the last known step, hides the clock and preliminary sources, and
-checks again automatically. A lost cancel or retry response triggers status checks without repeating the action.
-The reader publishes the preview, calculates hours and leaves the bid price for the estimator.
+Nytt projekt sends a tender's files in parts, each checked against its hash (`src/app/privateUpload.ts`), and opens the
+project on its wait screen, `src/screens/ManagedReading.tsx`. `src/app/progress.ts` says what the cards show. A project
+being read or stopped is listed by the API, so it is found again after the tab is closed. If contact is lost, the screen
+asks again by itself. A lost answer to a stop or a retry leads to a status check, and the action is not repeated. The
+tab's title says that a reading runs, with the project's name, and how it ended until its project is open in the tab the
+estimator looks at (`src/app/ends.ts`, `e2e/reading.spec.ts`). A result reads the file check it was built with,
+`b/<id>/files.json`, and Översikt and Underlag say which files were not read and why.
 
 This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
 

@@ -2,16 +2,14 @@
 import hashlib
 import ipaddress
 import json
+import os
 import secrets
-import sqlite3
 import threading
 import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
-from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Protocol
 from urllib.parse import quote
 
@@ -26,10 +24,6 @@ TRIES, TRIES_FROM, WINDOW = 5, 20, 15 * 60
 # the same for asking Google for the email that sets a password, each asking counted
 RESETS, RESETS_FROM = 3, 10
 TIMEOUT = 10
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS logins (token TEXT PRIMARY KEY, uid TEXT NOT NULL, email TEXT NOT NULL,
-                                   since INTEGER NOT NULL, until INTEGER NOT NULL, checked INTEGER NOT NULL);
-"""
 # Google's answers to a wrong email or password, with email enumeration protection on and without it
 WRONG = {"INVALID_LOGIN_CREDENTIALS", "EMAIL_NOT_FOUND", "INVALID_PASSWORD"}
 SETTINGS = ("GOOGLE_CLOUD_PROJECT", "IDENTITY_API_KEY")
@@ -63,13 +57,14 @@ class Google:
     metadata: str = "metadata.google.internal"
 
     @classmethod
-    def from_settings(cls, setting: Callable[[str], str | None]) -> "Google":
+    def from_settings(cls) -> "Google":
         """GOOGLE_CLOUD_PROJECT and IDENTITY_API_KEY; IDENTITY_URL and GCE_METADATA_HOST put a stand-in in Google's
         place. Raises LookupError naming a setting that is missing."""
-        if missing := [name for name in SETTINGS if not setting(name)]:
+        if missing := [name for name in SETTINGS if not os.environ.get(name)]:
             raise LookupError(" and ".join(missing))
-        return cls(setting("GOOGLE_CLOUD_PROJECT") or "", setting("IDENTITY_API_KEY") or "",
-                   setting("IDENTITY_URL") or cls.url, setting("GCE_METADATA_HOST") or cls.metadata)
+        project, key = (os.environ[name] for name in SETTINGS)
+        return cls(project, key, os.environ.get("IDENTITY_URL") or cls.url,
+                   os.environ.get("GCE_METADATA_HOST") or cls.metadata)
 
     def ask(self, url: str, body: dict | None = None, headers: dict | None = None) -> dict:
         """Google's JSON answer. Raises Said with the code of its refusal, the first words of its message, or
@@ -158,69 +153,6 @@ class LoginStore(Protocol):
     def lookup(self, key: str, project: str) -> tuple | None: ...
     def confirm(self, key: str) -> None: ...
     def delete(self, key: str) -> None: ...
-
-
-class LocalLogins:
-    """SQLite for local fixture servers."""
-    def __init__(self, db: Path):
-        self.db = db
-        self.lock = threading.Lock()
-        self.failed: dict[str, list[float]] = {}
-        with self.tx() as c:
-            c.executescript(SCHEMA)
-
-    @contextmanager
-    def tx(self):
-        c = sqlite3.connect(self.db, timeout=10)
-        try:
-            with c:
-                yield c
-        finally:
-            c.close()
-
-    def reserve(self, source: str, target: str, per_source: int, per_target: int) -> Release:
-        with self.lock:
-            now = time.monotonic()
-            self.failed = {k: kept for k, ts in self.failed.items() if (kept := [t for t in ts if t > now - WINDOW])}
-            if len(self.failed.get(source, [])) >= per_source or len(self.failed.get(target, [])) >= per_target:
-                raise Throttled
-            for key in (source, target):
-                self.failed.setdefault(key, []).append(now)
-
-        def release(success: bool):
-            with self.lock:
-                for key in (source, target):
-                    if now in (tries := self.failed.get(key, [])):
-                        tries.remove(now)
-                if success:
-                    self.failed.pop(target, None)
-
-        return release
-
-    def issue(self, key: str, project: str, account: dict, invitation: str | None) -> dict:
-        if invitation is not None:
-            raise NoAccess
-        email = account["email"].lower()
-        with self.tx() as c:
-            c.execute("DELETE FROM logins WHERE until <= ?", (time.time(),))
-            c.execute("INSERT INTO logins VALUES (?, ?, ?, ?, ?, ?)", (
-                key, account["localId"], email, int(account.get("validSince") or 0),
-                int(time.time()) + SESSION_TTL, int(time.time())))
-        return {"email": email}
-
-    def lookup(self, key: str, project: str) -> tuple | None:
-        with self.tx() as c:
-            row = c.execute("SELECT uid, email, since, checked FROM logins WHERE token = ? AND until > ?",
-                            (key, int(time.time()))).fetchone()
-        return (*row, {"email": row[1]}) if row else None
-
-    def confirm(self, key: str) -> None:
-        with self.tx() as c:
-            c.execute("UPDATE logins SET checked = ? WHERE token = ?", (int(time.time()), key))
-
-    def delete(self, key: str) -> None:
-        with self.tx() as c:
-            c.execute("DELETE FROM logins WHERE token = ?", (key,))
 
 
 class Sessions:
@@ -333,8 +265,7 @@ class Sessions:
                 return person
             account = None
         if account and not account.get("disabled") and str(account.get("email", "")).lower() == email \
-                and int(account.get("validSince") or 0) <= since \
-                and ("id" not in person or account.get("emailVerified") is True):
+                and int(account.get("validSince") or 0) <= since and account.get("emailVerified") is True:
             self.logins.confirm(key)
             return person
         self.logins.delete(key)

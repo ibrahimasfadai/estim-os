@@ -9,10 +9,9 @@ import { refsOf, useProject } from '../../context'
 import { useFileAt, useGoBack, type Back, type FileAt } from '../../underlag'
 import { ringsOn } from '../../../lib/drawn'
 import { plural } from '../../../lib/format'
-import { distinct, refRects, sameRef } from '../../../lib/refs'
+import { distinct, sameRef } from '../../../lib/refs'
 import { hitOn, keptPages, onDrawing, stepPage, thingsOn, type Thing } from '../../../viewers/pageIndex'
 import { isList, pageKind, type PageKind } from './ul-docs'
-import { useLines } from '../../../viewers/data'
 import { PageSheet, rectBoxes, rings, stacked, usePage, type ViewBox } from '../../../viewers/PageView'
 import { pageLabel } from '../../Kallpanel/SourceViewer'
 import { SEL_BG } from './an-ui'
@@ -77,8 +76,8 @@ export function OneFile({ at, files }: { at: FileAt; files: FileFirst[] }) {
   // a private reading keeps only its cited pages: a page it does not keep opens the next one it keeps
   const kept = keptPages(review, doc.id)
   const asked = Math.min(at.p, pages)
-  const p = !kept || kept.includes(asked) ? asked : kept.find((x) => x > asked) ?? kept[kept.length - 1]
-  const step = (dir: -1 | 1) => { const n = stepPage(kept, pages, p, dir); return n ? () => go({ d: doc.id, p: n }) : undefined }
+  const p = kept.includes(asked) ? asked : kept.find((x) => x > asked) ?? kept[kept.length - 1]
+  const step = (dir: -1 | 1) => { const n = stepPage(kept, p, dir); return n ? () => go({ d: doc.id, p: n }) : undefined }
   const prev = step(-1), next = step(1)
   const pick = (key: string) => go({ d: doc.id, p }, key)
 
@@ -133,9 +132,8 @@ export function OneFile({ at, files }: { at: FileAt; files: FileFirst[] }) {
 function Page({ doc, p, things, mine, counted, linked, zoom, focusKey, onPick }: { doc: Doc; p: number; things: Thing[]; mine: Ref[]; counted: ReturnType<typeof ringsOn>; linked: boolean; zoom: number; focusKey: string; onPick: (key: string) => void }) {
   const { id, b, m, sel } = useProject()
   const md = m.docs[doc.id]
-  const lines = useLines(id, doc.id, !!md?.lines)
   const src = usePage(asset.page(id, doc.id, p))
-  const rectsOf = (r: Ref) => refRects(r, p, lines)
+  const rectsOf = (r: Ref) => r.r ?? []
   const [sk, sa] = (sel ?? '').split(':')
   const out: ViewBox[] = []
   // the item a link opened is tagged as the link found it, `!` for a flag and `Träff` for a requirement; one picked here

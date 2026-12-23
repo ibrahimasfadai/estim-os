@@ -1,15 +1,15 @@
 # estim-os
 
 Estim reads Swedish electrical tenders and drafts an estimator's calculation basis with a clickable source for every
-item. The pipeline reads a tender and writes a run folder. The API serves stored runs to the app and keeps the
-estimator's changes. The app shows the result and every source.
+item. The pipeline reads a tender and writes a run folder. The API takes tenders in, serves finished readings to the
+app and keeps the estimator's changes. The app shows the result and every source.
 
 ## Layout
 
 | Path | What it holds |
 | --- | --- |
 | `pipeline/` | reads a tender and writes a run folder: the answer-key guard, intake, read, check, `run.py`, the vendored DOCX renderer. See `pipeline/README.md`. |
-| `api/` | serves stored runs and the app to the people the owner added in Google's console, saves estimator changes, takes a tender's upload and starts its reading, removes a project, backs up and restores the change log: `serve.py`, `store.py`, `reading.py`, `identity.py`, `backup.py`. See `api/README.md`. |
+| `api/` | the server behind the app, on PostgreSQL: log in, a tender's upload, its reading's job, the estimator's corrections and the files to download. `serve.py` has every route. Also the database side of the worker and of recovery. See `api/README.md`. |
 | `ai_gateway/` | the service every model request goes through: it counts each one against a day's and a month's limit, and keeps the tender's files for 7 days so a request names them. See `ai_gateway/README.md`. |
 | `app/` | the web app (Vite, React, Bun). `app/src/types/bundle.ts` is the result format. See `app/README.md`. |
 | `eval/` | `scorecard.py`, `label.py`, `compare.py`, `typecheck.py`, `agree.py` (how two readings of one request differ on the list of what the tender asks) |
@@ -73,12 +73,13 @@ is asked again only when its request changed, so a finished run with unchanged c
 
 ## Data
 
-Data is not code. Tenders, results, the change log and the Vertex AI project live in `$ESTIM_DATA`, default
-`~/estim-os-data`, never in this repository:
+Data is not code. The live site keeps its tenders and results in PostgreSQL and private buckets (`api/README.md`). The
+test tenders, the readings run by hand and the answer keys live in `$ESTIM_DATA`, default `~/estim-os-data`, never in
+this repository:
 
 | Path in `$ESTIM_DATA` | Written by | Read by |
 | --- | --- | --- |
-| `projects/<slug>/tender/` | you, or an upload to `api/serve.py` (`--projects`) | `pipeline/run.py` |
+| `projects/<slug>/tender/` | you | `pipeline/run.py` |
 | `projects/<slug>/estimate/` (the firm's offer) | you | no code: the answer key in `eval/keys/` is made from it |
 | `eval/jobs.json`, `eval/baseline.json`, `eval/misses.json`, `eval/false_flags.json` | you | `eval/scorecard.py` |
 | `eval/keys/<slug>.json` (answer keys) | you | `eval/scorecard.py`, `eval/label.py` |
@@ -87,8 +88,7 @@ Data is not code. Tenders, results, the change log and the Vertex AI project liv
 | `eval/agree/<slug>/<answer>-<answer>.no-answer.json` (what the session printed on a try with no answer) | `eval/agree.py` | you |
 | `MANIFEST.json` | you | the answer-key guard in `pipeline/run.py` (`--keys`) |
 | `.env` with an AI gateway's `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN` | you | `pipeline/read.py`, for each variable not set in the environment |
-| `runs/<slug>/<run_id>/` | `pipeline/run.py` (`--runs`) | `api/serve.py` (`--runs`), `eval/scorecard.py` |
-| `state/estim.db`: the change log, the pins, the sessions and a line per removed project | `api/serve.py` (`--state`) | `api/serve.py` |
+| `runs/<slug>/<run_id>/` | `pipeline/run.py` (`--runs`) | `eval/scorecard.py` |
 | `reviews/tools/github_text_guard.py`, which holds the private values | you | `tools/check_post.py` |
 
 The flags in brackets point at another folder. Without `MANIFEST.json` the guard says in one line that it had

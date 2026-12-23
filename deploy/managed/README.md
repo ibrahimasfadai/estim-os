@@ -9,7 +9,7 @@ and dependencies. The test loads the [schema](../../api/schema.sql) and [service
 disposable PostgreSQL 17. The Linux amd64 images share a password-protected Unix socket and an isolated network
 with only loopback. Each role has a separate non-owner login. The apps use the managed listener.
 
-An assigned, verified account signs in on one instance and opens its tender state on the other. Logout there
+A verified account signs in on one instance and reads its firm on the other. Logout there
 requires `X-Estim-Session`. Both instances then reject the old cookie. The check reopens an Excel export,
 loads the reader's OCR data, fonts and type contract, and probes both private listeners. The installed
 consumer handles [three synthetic jobs](job_check.py) on bounded scratch. Two exceed the limit and the
@@ -36,22 +36,23 @@ Test this with [two firms and an empty API disk](../../tests/test_managed_servic
 For backup, [reconstruct the originals](../recovery.md#fetch-new-managed-originals) on an
 isolated recovery host. The model staging bucket expires and cannot serve as a backup.
 
-Paths are relative to `$ESTIM_DATA`. A run is `runs/<project>/<run>`. Cloud Run's writable filesystem is
-[temporary](https://docs.cloud.google.com/run/docs/container-contract). The managed check has no SQLite fallback.
+Cloud Run's writable filesystem is
+[temporary](https://docs.cloud.google.com/run/docs/container-contract), and the [API](../../api/serve.py) writes nothing
+to it. A reading is one attempt on the worker's private scratch disk, deleted after it and made again from the manifest
+and checkpoints. Never mount a bucket over the run folder.
 
-| Original disk writes | Managed storage and recovery |
+| What | Where it is kept |
 | --- | --- |
-| [Store](../../api/store.py) and [identity](../../api/identity.py) write `state/estim.db`, its journal and WAL. | Cloud SQL for PostgreSQL holds sessions, pins, edits, authors and removals. Identity Platform holds accounts. |
-| [Upload](../../api/reading.py) writes `projects/.upload-*`, `projects/<project>/tender/**` and `upload.json`. | Private firm bucket for immutable originals. PostgreSQL for upload intent, manifest, owner, digest, size and accepted generation. Expire unfinished transfers. |
-| [Removal](../../api/reading.py) renames projects and runs to `.removing-*` and writes a marker and `.part`. | One PostgreSQL transaction deletes the rows and records the deletion for restores. It commits once the bucket has deleted every original, so a delete that stops halfway is undone and can be repeated. |
-| [Runner](../../pipeline/run.py) writes `run.json`, `events.jsonl`, `lock` and `log.txt`. The API locks the runs directory. | PostgreSQL stores attempts, leases, cancellation and ordered progress. Keep process IDs and locks on one worker. Protect raw logs as tender content. Send only redacted events to Cloud Logging. |
-| [Intake](../../pipeline/intake.py) writes `intake/*.json`, `intake.json`, `files.json` and `b/` including pages, thumbnails, lines and manifest. | Each attempt uses private scratch space. PostgreSQL retains the file inventory, checked previews and cited page images. |
-| [Reader](../../pipeline/read.py) writes `calls/`, incomplete answers, `calls-*/` and `cuts/`. [Gateway](../../ai_gateway/serve.py) stores model copies and counts. | PostgreSQL holds saved answers, receipts, cuts and retry decisions. The gateway uses a separate seven-day staging bucket and Firestore counters. |
-| [Result](../../pipeline/run.py) writes `bundle.json`, `report.json` and `b/{labels,overlaps,guides,files}.json`. | PostgreSQL publishes the result and verified sources under the current lease. Corrections and approvals remain tied to the reviewed revision. |
-| [Temporary files](../../pipeline/__init__.py), `unzipped/`, archive parts, guard directories and `tmp/`. | Private scratch disk per worker attempt. Recreate from the manifest and checkpoints. Never mount a bucket over the run folder. |
-| [Backup and restore](../../api/backup.py) write `state/server.lock`, `backups/estim-*.db`, parts and `state/*-replaced.db`. The pilot's VM also took disk snapshots. | Cloud SQL backups and point-in-time recovery. Copy protected objects and manifests to a separate backup bucket. Reconcile revocations and deletions before reopening an isolated restore. |
-| The pilot's machine setup wrote `.env`, release folders, build caches, symlinks, Caddy and systemd configuration, journals and `/run/estim-*`. | Secret Manager, pinned images in Artifact Registry, Cloud Run revisions, managed TLS and redacted logs. Drop deployment scratch files. |
-| [Browser state](../../app/src/state/sync.ts) and [exports](../../app/src/export/) write local changes and downloaded files. | Keep the outbox scoped to the current identity and firm. PostgreSQL owns accepted changes. Downloads stay on the user's device. Record the approved revision and export event. |
+| Accounts and passwords | Identity Platform |
+| Sessions, firms, memberships, assignments, bid statuses and corrections | Cloud SQL for PostgreSQL. [Identity](../../api/identity.py) stores only a digest of a session's token. |
+| Original files | One private bucket per firm, each part as an immutable object. PostgreSQL holds the manifest, digests, sizes and accepted generations. |
+| A deleted tender | One PostgreSQL transaction deletes the rows and records the deletion for restores. It commits once the bucket has deleted every original, so a delete that stops halfway is undone and can be repeated. |
+| Attempts, leases, cancellation and progress | PostgreSQL. Process IDs, locks and raw logs stay on one worker. Protect raw logs as tender content. Send only redacted events to Cloud Logging. |
+| Saved answers, receipts, PDF cuts and retry decisions | PostgreSQL. The [gateway](../../ai_gateway/serve.py) uses a separate seven-day staging bucket and Firestore counters. |
+| The result, its cited pages and the file check | PostgreSQL, published under the current lease. Corrections and approvals remain tied to the reviewed revision. |
+| Backups | Cloud SQL backups and point-in-time recovery. Copy protected objects and manifests to a separate backup bucket. Reconcile revocations and deletions before reopening an isolated restore. |
+| Settings, images and certificates | Secret Manager, pinned images in Artifact Registry, Cloud Run revisions and managed TLS |
+| Downloaded files | The user's device |
 
 ## Development cost
 
@@ -142,8 +143,8 @@ an external browser. Closing ingress leaves existing sessions intact.
 3. Use the [service roles and connection settings](reader.md#development-release) for a fresh database.
    Only private IP and connector access are enabled. Test failover, pool recovery and production denial of
    every development identity.
-4. With `K_SERVICE`, [startup](start.sh) requires
-   `DATABASE_URL` and requests `0.0.0.0:$PORT` with the exact HTTPS origin.
+4. [Startup](start.sh) requires `DATABASE_URL` and requests `0.0.0.0:$PORT` with the exact HTTPS origin, which the API
+   takes only with `K_SERVICE`.
    Verify login across live revisions, throttling, revocation and two firms with the same project name.
 5. Test the largest planned submission against the app's 60-second timeout. Confirm the job receipt
    returns before the worker rereads the parts.

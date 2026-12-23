@@ -1,4 +1,4 @@
-/** Small shared pieces for Krav, Mängder, Frågor and Anbud (reference design chipS, post chips, ref links). */
+/** Small shared pieces for Krav, Mängder and Frågor (reference design chipS, post chips, ref links). */
 import type { CSSProperties, KeyboardEvent, ReactNode } from 'react'
 import type { Ref } from '../../../types/bundle'
 import { refLabel } from '../../../lib/refs'
@@ -30,19 +30,6 @@ export function PostChip({ nr, label, stop }: { nr: string; label?: string; stop
       onClick={(e) => { if (stop) e.stopPropagation(); select('p:' + nr) }}
       style={CHIP}>
       <span className="ell" style={{ display: 'block' }}>{label ?? nr}</span>
-    </button>
-  )
-}
-
-/** "ca" before a count taken from a drawing the tender calls a guide, and before a line that rests on one
- * (b/guides.json): a click selects the line sel and opens the page that says so. No quote shows, tooltip included (D63). */
-export function GuideMark({ sel, why }: { sel: string; why: Ref }) {
-  const { select } = useProject()
-  return (
-    <button type="button" className="b" data-testid="guide" title="Underlaget kallar ritningen vägledande"
-      onClick={(e) => { e.stopPropagation(); select(sel, why) }} onKeyDown={(e) => e.stopPropagation()}
-      style={{ fontSize: 'inherit', color: 'inherit', textDecoration: 'underline', textDecorationColor: 'rgba(23,22,43,.28)', textUnderlineOffset: 3 }}>
-      ca
     </button>
   )
 }

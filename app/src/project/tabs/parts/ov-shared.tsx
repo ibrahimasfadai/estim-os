@@ -94,13 +94,6 @@ export function Big({ n, unit = 'h', size, unitSize, ls = '-0.03em', style }: { 
   )
 }
 
-/** "6 dec kl 14.05" */
-export function revWhen(iso: string): string {
-  const t = new Date(iso); if (isNaN(+t)) return ''
-  const M = ['jan', 'feb', 'mar', 'apr', 'maj', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec']
-  return `${t.getDate()} ${M[t.getMonth()]} kl ${String(t.getHours()).padStart(2, '0')}.${String(t.getMinutes()).padStart(2, '0')}`
-}
-
 /** Plural of the KPI label for "h per lgh": lägenheter -> lgh, laddpunkter -> laddpunkt. */
 export function kpiUnit(label: string): string | null {
   const l = label.toLowerCase()

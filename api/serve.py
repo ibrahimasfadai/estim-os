@@ -1,23 +1,15 @@
-"""Serve assigned tenders and the app. DATABASE_URL selects the private PostgreSQL database.
-Only the loopback identity simulator can use the shared SQLite fixtures (see api/README.md).
+"""Serve assigned tenders and the app from the private PostgreSQL database DATABASE_URL names (see api/README.md).
 
-Run: .venv/bin/python -I api/serve.py [--runs runs] [--projects projects] [--state state] [--app app/dist]
-     [--port 8787] [--host 127.0.0.1 | --public https://estim.example.se]
-     .venv/bin/python -I api/serve.py pin <slug> <run_id>
-     .venv/bin/python -I api/serve.py project remove <slug>
-     .venv/bin/python -I api/serve.py backup <folder>
-     .venv/bin/python -I api/serve.py restore <backup file>
-     .venv/bin/python -I api/serve.py routes
+Run: .venv/bin/python -I api/serve.py [--app app/dist] [--port 8787]
+     [--host 127.0.0.1 | --public https://estim.example.se]
 """
 import argparse
-import errno
 import json
 import mimetypes
 import os
 import re
 import sys
 from collections.abc import Callable
-from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -29,13 +21,12 @@ from psycopg_pool import PoolTimeout
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from api import backup, reading, review, uploads  # noqa: E402
+from api import reading, review, uploads  # noqa: E402
 from api.identity import (  # noqa: E402
     MAX_EMAIL,
     SESSION_TTL,
     Blocked,
     Google,
-    LocalLogins,
     NoAccess,
     Said,
     Sessions,
@@ -45,7 +36,6 @@ from api.identity import (  # noqa: E402
 )
 from api.objects import Objects  # noqa: E402
 from api.postgres import Database, Tenders  # noqa: E402
-from api.store import Invalid, Stale, Store, authors, fold, label_index  # noqa: E402
 
 LOCAL = r"(localhost|127\.0\.0\.1)(:\d+)?"
 MAX_BODY = 1 << 20
@@ -63,22 +53,18 @@ class Server(ThreadingHTTPServer):
     # connections the kernel holds until the server takes them. With socketserver's 5, Linux reset part of a burst of 16
     # (its SYN cookies failed), as twenty people opening a project at once would be. The kernel caps it at somaxconn.
     request_queue_size = 1024
-    store: Store
-    database: Database | None = None
     sessions: Sessions
-    projects: Path
     app: Path
-    loopback: bool
     public: str | None
     cookie: str
 
-    def __init__(self, address: tuple[str, int], held: ExitStack):
-        self.held = held  # before the bind, whose failure calls server_close
+    def __init__(self, address: tuple[str, int], database: Database):
+        self.database = database  # before the bind, whose failure calls server_close
         super().__init__(address, Handler)
 
     def server_close(self):
         super().server_close()
-        self.held.close()
+        self.database.pool.close()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -87,7 +73,7 @@ class Handler(BaseHTTPRequestHandler):
     # A reply is one write, which the minute bounds whole (see Accounts in api/README.md).
     timeout = 60
     server: Server
-    store: Store | Tenders
+    store: Tenders
     who: dict
     query: dict[str, list[str]]
 
@@ -157,7 +143,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, {"error": "the request's path is no path"})
         if public and [h.lower() for h in self.headers.get_all("Host", [])] != [urlsplit(public).netloc]:
             return self.reply(403, {"error": f"this server answers only to {public}"})
-        if self.server.loopback and not public and not re.fullmatch(LOCAL, host):
+        if not public and not re.fullmatch(LOCAL, host):
             return self.reply(403, {"error": "this server answers only to localhost and 127.0.0.1"})
         found = route(self.command, [unquote(p) for p in url.path.split("/")[1:]])
         if found:
@@ -173,30 +159,24 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(404, {"error": f"no route {self.command} {url.path}"})
         self.who, self.query = who or {}, parse_qs(url.query)
         _, handle, params = found
-        database = self.server.database
-        if not database:
-            self.store = self.server.store
-            return handle(self, **params)
         if public_route:
             return handle(self, **params)
-        # A cookie follows a sign-in in another tab. The tab's id does not.
+        # A cookie follows a sign-in in another tab. The tab's id does not, so a tender needs it also to be read.
         tab = self.headers.get("X-Estim-Session")
         if (tab or self.command != "GET") and tab != self.who["session"]:
             return self.reply(401, {"error": "session changed"})
         if handle == Handler.logout:
             return self.logout()
-        if handle in (Handler.progress, Handler.part) and not tab:
+        if "slug" in params and not tab:
             raise NoAccess
-        if handle == Handler.upload:
-            raise NoAccess  # the shared SQLite upload path cannot create a private tender
         # A slow client sending JSON must not tie up a pooled connection.
         if handle == Handler.part and self.command == "PUT":
             n = self.length() or 0
             if not 0 < n <= uploads.CHUNK:
                 raise reading.Refused(413, "invalid part length")
             self._chunk = self.rfile.read(n)
-        if handle in (Handler.add, Handler.assignment, Handler.membership, Handler.begin, Handler.seal,
-                      Handler.decision, Handler.bid):
+        if handle in (Handler.assignment, Handler.membership, Handler.begin, Handler.seal, Handler.decision,
+                      Handler.bid):
             self._body = self.body()
         assert token is not None
         if handle in (Handler.seal, Handler.retry):
@@ -210,16 +190,12 @@ class Handler(BaseHTTPRequestHandler):
         if handle == Handler.membership and self.command == "POST":
             # Authorize before looking up an account. Don't hold a connection while
             # waiting for Google. The invitation write rechecks the role under lock.
-            with database.request(token) as access:
+            with self.server.database.request(token) as access:
                 access.require_admin(params["firm"])
             params["uid"] = self.invitee()
-        with database.request(token) as self.store:
+        with self.server.database.request(token) as self.store:
             if slug := params.get("slug"):
-                self.submission = self.store.require(slug, self.command)
-                if self.submission and not tab and handle in (
-                        Handler.status, Handler.preview_page, Handler.review, Handler.source, Handler.bundle,
-                        Handler.asset):
-                    raise NoAccess
+                self.store.require(slug, self.command)
             handle(self, **params)
             # Do not publish a result if access ended during a file read, or before a write commits.
             if not self.store.active():
@@ -252,9 +228,8 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(429, {"error": error})
 
     def set_cookie(self, value: str, age: int) -> tuple[str, str]:
-        """The session cookie, Secure behind the proxy and unless the request is addressed to this machine."""
-        local = not self.server.public and re.fullmatch(LOCAL, self.headers.get("Host", ""))
-        secure = "" if local else "; Secure"
+        """The session cookie, Secure behind the proxy."""
+        secure = "; Secure" if self.server.public else ""
         return "Set-Cookie", f"{self.server.cookie}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={age}{secure}"
 
     def length(self) -> int | None:
@@ -283,15 +258,6 @@ class Handler(BaseHTTPRequestHandler):
             raise reading.Refused(400, f"expected a JSON object with {', '.join(names)}")
         return [b[n] for n in names]
 
-    def answer(self, status: int, do):
-        """Reply status with what do returns, or the status and words it was refused with."""
-        try:
-            self.reply(status, do())
-        except reading.Refused as e:
-            if e.logged:
-                self.log_message("%s", e.logged)
-            self.reply(e.status, {"error": str(e)})
-
     def start(self, made: tuple[str, dict]):
         token, person = made
         self.reply(200, person, [self.set_cookie(token, SESSION_TTL)])
@@ -319,8 +285,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, {"error": str(e)})
         if made is None:
             return self.reply(401, {"error": "wrong email or password"})
-        if self.server.database:
-            self.server.sessions.end(cookie(self.headers.get("Cookie", ""), self.server.cookie))
+        self.server.sessions.end(cookie(self.headers.get("Cookie", ""), self.server.cookie))
         self.start(made)
 
     def reset(self):
@@ -350,9 +315,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send(204, b"", headers=[self.set_cookie("", 0)])
 
     def me(self):
-        if isinstance(self.store, Tenders):
-            self.who["firms"] = self.store.member_of()
-        self.reply(200, self.who)
+        self.reply(200, {**self.who, "firms": self.store.member_of()})
 
     def invitee(self) -> str | None:
         google = self.server.sessions.google
@@ -374,8 +337,6 @@ class Handler(BaseHTTPRequestHandler):
         return None
 
     def membership(self, firm: str, uid: str | None = None):
-        if not isinstance(self.store, Tenders):
-            raise NoAccess
         try:
             target = UUID(firm)
         except ValueError:
@@ -395,8 +356,6 @@ class Handler(BaseHTTPRequestHandler):
             self.send(204, b"")
 
     def assignment(self, slug: str):
-        if not isinstance(self.store, Tenders):
-            raise NoAccess
         if self.command == "POST":
             uid, role = self.fields("uid", "role")
         else:
@@ -406,42 +365,24 @@ class Handler(BaseHTTPRequestHandler):
         self.send(204, b"")
 
     def bid(self, slug: str):
-        self.reply(200, self.private().set_bid(slug, self.body()))
+        self.reply(200, self.store.set_bid(slug, self.body()))
 
     def projects(self):
-        store = self.store
-        if isinstance(store, Tenders):
-            return self.reply(200, store.listed(self.server.projects))
-        done = [{**p, "name": p["name"] or reading.name(self.server.projects, p["id"])} for p in store.projects()]
-        listed = reading.unfinished(store.runs, self.server.projects, {p["id"] for p in done}) + done
-        self.reply(200, [{**p, "removable": reading.uploaded(self.server.projects, p["id"])} for p in listed])
-
-    def changes(self):
-        cs = self.store.changes(self.query.get("slug", [None])[0])
-        self.send(200, "".join(json.dumps(c, ensure_ascii=False) + "\n" for c in cs).encode(),
-                  "application/x-ndjson; charset=utf-8")
+        self.reply(200, self.store.listed())
 
     def bundle(self, slug: str):
-        if isinstance(self.store, Tenders) and self.submission:
-            run, bundle, _, _ = review.delivered(self.store.db, slug)
-            return self.send(200, json.dumps(bundle, ensure_ascii=False).encode(), headers=[("X-Run-Id", run)])
-        if run := self.pinned(slug):
-            self.send(200, (self.store.runs / slug / run / "bundle.json").read_bytes(), headers=[("X-Run-Id", run)])
-
-    def private(self) -> Tenders:
-        if not isinstance(self.store, Tenders):
-            raise reading.Refused(404, "no managed tender")
-        return self.store
+        run, bundle, _, _ = review.delivered(self.store.db, slug)
+        self.reply(200, bundle, [("X-Run-Id", run)])
 
     def begin(self, firm: str):
-        self.reply(201, uploads.create(self.private().db, firm, self.body()))
+        self.reply(201, uploads.create(self.store.db, firm, self.body()))
 
     def progress(self, slug: str):
         objects = Objects(self.server.sessions.google) if self.command == "POST" else None
-        self.reply(200, uploads.status(self.private().db, slug, objects))
+        self.reply(200, uploads.status(self.store.db, slug, objects))
 
     def part(self, slug: str):
-        db = self.private().db
+        db = self.store.db
         data = self._chunk if self.command == "PUT" else None
         raw = uploads.transfer(db, Objects(self.server.sessions.google), slug,
                                self.headers.get("X-Estim-Version", ""), self.headers.get("X-Estim-Part", ""), data)
@@ -452,128 +393,40 @@ class Handler(BaseHTTPRequestHandler):
             self.send(204, b"")
 
     def seal(self, slug: str):
-        receipt = uploads.submit(self.private().db, slug, self.body())
+        receipt = uploads.submit(self.store.db, slug, self.body())
         self.reply(202 if receipt["state"] == "pending_verification" else 200, receipt)
 
-    def upload(self, slug: str):
-        store = self.store
-        self.answer(202, lambda: {"slug": slug, "run_id": reading.upload(
-            self.server.projects, store.runs, slug, self.headers.get("Content-Type", ""), self.length(), self.rfile,
-            self.query.get("name", [""])[0], self.who["email"])})
-
     def status(self, slug: str, run_id: str):
-        if isinstance(self.store, Tenders) and self.submission:
-            return self.reply(200, uploads.job(self.store.db, slug, run_id))
-        if run := self.run(slug, run_id):
-            stamp = reading.attempt(run)
-            status = reading.status(run)
-            if (isinstance(self.store, Store) and status["running"] and "preview" in self.query
-                    and (snapshot := reading.preview(self.store, run, status["events"]))
-                    and snapshot["attempt"] == stamp):
-                version = snapshot["version"]
-                status["preview"] = version if self.query["preview"] == [version] else snapshot
-            self.reply(200, status, [("X-Reading-Attempt", stamp)])
-
-    def preview_page(self, slug: str, run_id: str):
-        """Only pages cited by this reading, never an arbitrary path into an unfinished run."""
-        if isinstance(self.store, Tenders):
-            raise NoAccess
-        if not (run := self.run(slug, run_id)):
-            return
-        snapshot = reading.preview(self.store, run, reading.events(run))
-        if snapshot and self.query.get("attempt") == [snapshot["attempt"]]:
-            for row in snapshot["rows"] + snapshot.get("tallies", []):
-                for ref in row["refs"]:
-                    doc, page = ref["d"], ref["p"]
-                    if self.query.get("d") == [doc] and self.query.get("p") == [str(page)]:
-                        return self.file(run.resolve() / "b/pages", [f"{doc}-{page}.webp"], None, kept=False)
-        self.reply(404, {"error": "no such page"})
+        self.reply(200, uploads.job(self.store.db, slug, run_id))
 
     def review(self, slug: str, run_id: str):
-        self.reply(200, review.current(self.private().db, slug, run_id))
+        self.reply(200, review.current(self.store.db, slug, run_id))
 
     def source(self, slug: str, run_id: str):
-        self.send(200, review.page(self.private().db, slug, run_id, self.query), "image/webp")
+        self.send(200, review.page(self.store.db, slug, run_id, self.query), "image/webp")
 
     def decision(self, slug: str, run_id: str, action: str):
-        result = review.decide(self.private().db, slug, run_id, action, self.body(), self.who["email"])
+        result = review.decide(self.store.db, slug, run_id, action, self.body(), self.who["email"])
         if isinstance(result, bytes):
             kind, name = FILES[action]
             return self.send(200, result, kind, headers=[("Content-Disposition", f'attachment; filename="{name}"')])
         self.reply(200, result)
 
     def cancel(self, slug: str, run_id: str):
-        if isinstance(self.store, Tenders):
-            if not self.submission:
-                raise reading.Refused(409, "no active reading")
-            uploads.cancel(self.store.db, slug, run_id)
-            return self.reply(202, uploads.job(self.store.db, slug, run_id))
-        if run := self.run(slug, run_id):
-            self.answer(202, lambda: reading.cancel(run, self.headers.get("X-Reading-Attempt")) or {"run_id": run_id})
+        uploads.cancel(self.store.db, slug, run_id)
+        self.reply(202, uploads.job(self.store.db, slug, run_id))
 
     def retry(self, slug: str, run_id: str):
-        if isinstance(self.store, Tenders):
-            if not self.submission:
-                raise NoAccess
-            uploads.resume(self.store.db, slug, run_id)
-            return self.reply(202, uploads.job(self.store.db, slug, run_id))
-        if run := self.run(slug, run_id):
-            self.answer(202, lambda: reading.retry(self.server.projects, self.store.runs, run,
-                                                   self.headers.get("X-Reading-Attempt"))
-                        or {"run_id": run_id})
-
-    def labels(self, slug: str):
-        if run := self.pinned(slug):
-            self.reply(200, label_index(self.store.runs / slug / run))
-
-    def state(self, slug: str):
-        if run := self.pinned(slug):
-            cs = self.store.changes(slug, run)
-            self.reply(200, {"run_id": run, "state": fold(cs), "by": authors(cs)})
-
-    def add(self, slug: str):
-        if isinstance(self.store, Tenders) and self.submission:
-            raise NoAccess
-        if not reading.taken(self.server.projects, self.store.runs, slug):
-            return self.reply(410, {"error": f"no project {slug}"})
-        if not (run := self.pinned(slug)):
-            return
-        try:
-            body = self.body()
-            if isinstance(body, dict) and body.get("by") != self.who.get("id", self.who["email"]):
-                return self.reply(401, {"error": "this change was made by someone else than who is logged in here; "
-                                                 "log in as them to save it"})
-            change, created = self.store.add(slug, run, body, self.who["email"])
-        except reading.Refused as e:
-            return self.reply(e.status, {"error": str(e)})
-        except Stale as e:
-            return self.reply(409, {"error": f"this change was made on another run; {e}", "run_id": e.pinned})
-        except ValueError as e:
-            return self.reply(400, {"error": str(e)})
-        self.reply(201 if created else 200, change)
+        uploads.resume(self.store.db, slug, run_id)
+        self.reply(202, uploads.job(self.store.db, slug, run_id))
 
     def remove(self, slug: str):
-        if isinstance(self.store, Tenders):
-            if not self.submission:
-                raise NoAccess
-            uploads.remove(self.store.db, Objects(self.server.sessions.google), slug)
-            return self.send(204, b"")
-        try:
-            if not reading.remove(self.server.projects, self.store, slug, self.who["email"]):
-                return self.reply(404, {"error": f"no project {slug}"})
-        except reading.Refused as e:
-            return self.reply(e.status, {"error": str(e)})
+        uploads.remove(self.store.db, Objects(self.server.sessions.google), slug)
         self.send(204, b"")
 
     def asset(self, slug: str, path: list[str]):
-        if isinstance(self.store, Tenders) and self.submission:
-            return self.delivered(slug, path)
-        if run := self.pinned(slug):
-            self.file((self.store.runs / slug / run / "b").resolve(), path, None, kept=False)
-
-    def delivered(self, slug: str, path: list[str]):
-        """A finished private reading's manifest, file check and cited pages, at the paths of a finished run's."""
-        db = self.private().db
+        """A finished reading's manifest, file check and cited pages."""
+        db = self.store.db
         if path == ["manifest.json"] or path == ["files.json"]:
             _, bundle, sources, files = review.delivered(db, slug)
             return self.reply(200, review.manifest(slug, bundle, sources) if path[0] == "manifest.json" else files)
@@ -583,30 +436,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def app(self, path: list[str]):
         """A file of the built app, or its index.html for any other path, which the app's router reads."""
-        self.file(self.server.app.resolve(), path, "index.html", kept=True)
-
-    def file(self, base: Path, parts: list[str], otherwise: str | None, kept: bool):
-        path = base.joinpath(*parts).resolve()
-        if not path.is_relative_to(base):
+        base = self.server.app.resolve()
+        file = base.joinpath(*path).resolve()
+        if not file.is_relative_to(base):
             return self.reply(403, {"error": "path leaves its folder"})
-        if not path.is_file() and otherwise:
-            path = base / otherwise
-        if not path.is_file():
+        if not file.is_file():
+            file = base / "index.html"
+        if not file.is_file():
             return self.reply(404, {"error": "no such file"})
-        self.send(200, path.read_bytes(), mimetypes.guess_type(path.name)[0] or "application/octet-stream", kept=kept)
-
-    def pinned(self, slug: str) -> str | None:
-        if not (run := self.store.pinned(slug)):
-            self.reply(404, {"error": f"no finished run for {slug!r}"})
-        return run
-
-    def run(self, slug: str, run_id: str) -> Path | None:
-        if not (run := reading.folder(self.store.runs, slug, run_id)):
-            self.reply(404, {"error": f"no run {slug}/{run_id}"})
-            return None
-        if isinstance(self.store, Tenders) and reading.linked_run(run):
-            raise NoAccess
-        return run
+        self.send(200, file.read_bytes(), mimetypes.guess_type(file.name)[0] or "application/octet-stream", kept=True)
 
 
 # Every route the server has, tried in order. <name> takes one path segment, <*name> the rest of the path.
@@ -624,12 +462,9 @@ ROUTES = [
     ("POST", "/api/projects/<slug>/upload/seal", Handler.seal),
     ("GET", "/api/projects/<slug>/files", Handler.part),
     ("GET", "/api/projects", Handler.projects),
-    ("GET", "/api/changes", Handler.changes),
     ("GET", "/api/projects/<slug>", Handler.bundle),
-    ("POST", "/api/projects/<slug>", Handler.upload),
     ("DELETE", "/api/projects/<slug>", Handler.remove),
     ("GET", "/api/projects/<slug>/runs/<run_id>", Handler.status),
-    ("GET", "/api/projects/<slug>/runs/<run_id>/preview/page", Handler.preview_page),
     ("GET", "/api/projects/<slug>/runs/<run_id>/review", Handler.review),
     ("GET", "/api/projects/<slug>/runs/<run_id>/review/page", Handler.source),
     ("POST", "/api/projects/<slug>/runs/<run_id>/review/<action>", Handler.decision),
@@ -638,9 +473,6 @@ ROUTES = [
     ("POST", "/api/projects/<slug>/status", Handler.bid),
     ("POST", "/api/projects/<slug>/members", Handler.assignment),
     ("DELETE", "/api/projects/<slug>/members", Handler.assignment),
-    ("GET", "/api/projects/<slug>/labels", Handler.labels),
-    ("GET", "/api/projects/<slug>/state", Handler.state),
-    ("POST", "/api/projects/<slug>/changes", Handler.add),
     ("GET", "/b/<slug>/<*path>", Handler.asset),
     ("GET", "/<*path>", Handler.app),
 ]
@@ -689,136 +521,42 @@ def public_origin(text: str) -> str:
     return f"https://{u.hostname}" + ("" if u.port in (None, 443) else f":{u.port}")
 
 
-def setting(name: str) -> str | None:
-    """A setting from the environment, else from $ESTIM_DATA/.env."""
-    if os.environ.get(name):
-        return os.environ[name]
-    env = Path(os.environ.get("ESTIM_DATA") or "~/estim-os-data").expanduser() / ".env"
-    for line in env.read_text().splitlines() if env.is_file() else []:
-        if line.strip().startswith(f"{name}="):
-            return line.split("=", 1)[1].strip().strip('"').strip("'")
-    return None
-
-
-def server(store: Store | Database, projects: Path, host="127.0.0.1", port=0, app: Path = ROOT / "app" / "dist",
-           public: str | None = None, google: Google | None = None) -> Server:
-    """A server on the store, which it holds from a restore until server_close; behind the proxy, it answers as the
-    public origin (see public_origin); its accounts are in google, by default the one the settings name. It first
-    finishes each removal of a project that was cut off. Raises backup.Refused during a restore, and LookupError for a
-    setting that is missing."""
-    with ExitStack() as held:
-        if isinstance(store, Database):
-            held.callback(store.pool.close)
-            sessions = Sessions(store, google or Google.from_settings(setting))
-        else:
-            google = google or Google.from_settings(setting)
-            if urlsplit(google.url).hostname != "127.0.0.1":
-                raise ValueError("the SQLite fixture requires the local identity simulator")
-            held.enter_context(backup.using(store.db.parent))
-            for slug in reading.finish_removals(projects, store):
-                print(f"note: {slug} is being read, so its removal is finished at the next start", file=sys.stderr)
-            sessions = Sessions(LocalLogins(store.db), google)
-        srv = Server((host, port), held)
-        srv.held = held.pop_all()
-    if isinstance(store, Database):
-        srv.database = store
-    else:
-        srv.store = store
-    srv.sessions, srv.projects, srv.app = sessions, projects, app
-    srv.loopback = host in ("127.0.0.1", "localhost")
+def server(database: Database, google: Google, host="127.0.0.1", port=0, app: Path = ROOT / "app" / "dist",
+           public: str | None = None) -> Server:
+    """A server on the database, whose connections it closes with itself. Its accounts are in google; behind the proxy
+    it answers as the public origin (see public_origin)."""
+    srv = Server((host, port), database)
+    srv.sessions, srv.app = Sessions(database, google), app
     srv.public, srv.cookie = public, HOST_COOKIE if public else COOKIE
     return srv
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", nargs="*", help="pin <slug> <run_id> | project remove <slug> | backup <folder> | "
-                    "restore <backup file> | routes")
-    data = Path(os.environ.get("ESTIM_DATA") or "~/estim-os-data").expanduser()
-    ap.add_argument("--runs", type=Path, default=data / "runs")
-    ap.add_argument("--projects", type=Path, default=data / "projects", help="an upload's tender goes to "
-                    "<projects>/<slug>/tender/")
-    ap.add_argument("--state", type=Path, default=data / "state", help="holds estim.db: the changes and the sessions")
     ap.add_argument("--app", type=Path, default=ROOT / "app" / "dist", help="the built app, served at every path "
                     "outside /api/ and /b/")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8787)
     ap.add_argument("--public", type=public_origin, help="the https origin the app is opened at, through "
                     "Google's load balancer (see Behind a proxy in api/README.md)")
-    a = ap.parse_intermixed_args(argv)
-    url = os.environ.get("DATABASE_URL")
-    if url is not None and a.cmd and a.cmd != ["routes"]:
-        ap.error("SQLite maintenance commands do not apply to DATABASE_URL")
-    match a.cmd:
-        case ["routes"]:
-            for method, pattern, _ in ROUTES:
-                print(method, pattern, "open" if (method, pattern) in OPEN else "session")
-            return
-        case ["pin", slug, run_id]:
-            if not a.runs.is_dir():
-                ap.error(f"no runs folder {a.runs}")
-            try:
-                old = Store(a.runs, a.state).pin(slug, run_id)
-            except Invalid as e:
-                raise SystemExit(f"refused: {e}") from None
-            print(f"{slug}: {old} -> {run_id}")
-            return
-        case ["project", "remove", slug]:
-            if not a.runs.is_dir():
-                ap.error(f"no runs folder {a.runs}")
-            try:
-                if not reading.remove(a.projects, Store(a.runs, a.state), slug, "owner"):
-                    raise SystemExit(f"refused: no project {slug}")
-            except reading.Refused as e:
-                raise SystemExit(f"refused: {e}") from None
-            print(f"{slug}: removed from {a.projects}, {a.runs} and {a.state / 'estim.db'}")
-            return
-        case ["backup", folder]:
-            try:
-                to, n = backup.backup(a.state / "estim.db", Path(folder).expanduser())
-            except backup.Refused as e:
-                raise SystemExit(f"refused: {e}") from None
-            print(f"{to}: whole, {', '.join(f'{v} {k}' for k, v in n.items())}")
-            return
-        case ["restore", source]:
-            try:
-                kept, n = backup.restore(a.state / "estim.db", Path(source).expanduser())
-            except backup.Refused as e:
-                raise SystemExit(f"refused: {e}") from None
-            print(f"{a.state / 'estim.db'} is {source}: {', '.join(f'{v} {k}' for k, v in n.items())}; no one is "
-                  f"logged in" + (f"; the database it replaced is {kept}" if kept else ""))
-            return
-        case [_, *_]:
-            ap.error("the commands are: pin <slug> <run_id>, project remove <slug>, backup <folder>, "
-                     "restore <backup file>, routes")
-    if not url and not a.runs.is_dir():
-        ap.error(f"no runs folder {a.runs}")
-    cloud = os.environ.get("K_SERVICE")
-    if a.public and a.host != "127.0.0.1" and not (cloud and url and a.host == "0.0.0.0"):
+    a = ap.parse_args(argv)
+    url, cloud = os.environ.get("DATABASE_URL"), os.environ.get("K_SERVICE")
+    if not url:
+        ap.error("DATABASE_URL is required")
+    if a.public and a.host != "127.0.0.1" and not (cloud and a.host == "0.0.0.0"):
         ap.error("--public listens on 127.0.0.1 only outside Cloud Run; leave out --host")
-    if not a.public and (cloud or (url and a.host not in ("127.0.0.1", "localhost"))):
-        ap.error("a remote PostgreSQL-backed listener needs --public")
-    if not url and (cloud or url is not None or urlsplit(setting("IDENTITY_URL") or "").hostname != "127.0.0.1"):
-        ap.error("DATABASE_URL is required outside the local identity simulator")
+    if not a.public and (cloud or a.host not in ("127.0.0.1", "localhost")):
+        ap.error("a remote listener needs --public")
     try:
-        store = Database(url, a.runs) if url else Store(a.runs, a.state)
-        srv = server(store, a.projects, a.host, a.port, a.app, a.public)
-    except backup.Refused as e:
-        raise SystemExit(f"refused: {e}") from None
+        google = Google.from_settings()
+        srv = server(Database(url), google, a.host, a.port, a.app, a.public)
     except (ValueError, psycopg.Error, PoolTimeout) as e:
         raise SystemExit(f"refused: check DATABASE_URL, schema and runtime role ({type(e).__name__})") from None
     except LookupError as e:
-        raise SystemExit(f"refused: no {e} in the environment or $ESTIM_DATA/.env, so no one could log in; see "
-                         "Accounts in api/README.md") from None
-    except OSError as e:
-        if e.errno != errno.EADDRINUSE:
-            raise
-        raise SystemExit(f"refused: port {a.port} on {a.host} is taken") from None
-    if not srv.loopback:
-        print(f"note: the session cookie is Secure on {a.host}, so log-in works only behind https", file=sys.stderr)
-    location = "PostgreSQL" if isinstance(store, Database) else store.db
-    print(f"serving {a.runs} and the app in {a.app} on http://{a.host}:{srv.server_address[1]}"
-          f"{f' for {a.public}' if a.public else ''}, changes and sessions in {location}", flush=True)
+        raise SystemExit(f"refused: no {e} in the environment, so no one could log in; see Accounts in api/README.md"
+                         ) from None
+    print(f"serving the app in {a.app} on http://{a.host}:{srv.server_address[1]}"
+          f"{f' for {a.public}' if a.public else ''}", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

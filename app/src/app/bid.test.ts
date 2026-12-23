@@ -25,7 +25,6 @@ test('Nästa steg names the reading while there is no result, and Ej öppnat onc
   expect(readingStep('reading', false)?.text).toBe('Läser')
   expect(readingStep('cancelled', false)?.text).toBe('Läsningen är stoppad')
   expect(readingStep('failed', false)?.text).toBe('Läsningen stannade')
-  expect(readingStep('down', false)?.text).toBe('Läsningen stannade')
   expect(readingStep('done', false)).toEqual({ text: 'Ej öppnat', color: '#D39484' })
   expect(readingStep('done', true)).toBeNull()
   expect(resultStep({ open: true, text: '32 att komplettera' }, false)).toEqual({ text: 'Ej öppnat', color: '#D39484' })

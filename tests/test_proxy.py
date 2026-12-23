@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from client import Client  # noqa: E402
 from test_login import url  # noqa: E402
-from test_membership import INDEX, assign, edit, enrol, firm, invent, replica, tender  # noqa: E402
+from test_membership import INDEX, built, enrol, firm, replica, tender  # noqa: E402
 
 from api import serve  # noqa: E402
 from api.identity import SESSION_TTL  # noqa: E402
@@ -107,7 +107,7 @@ def plain(status: int, body: bytes) -> bool:
 def test_a_request_to_the_public_host_is_served_and_one_to_any_other_host_or_none_is_refused(
         cluster, password, tmp_path):
     """Against api/serve.py started as a program, as deploy/managed/start.sh starts it."""
-    invent(tmp_path)
+    built(tmp_path)
     with replica(cluster, tmp_path, "--public", PUBLIC, "--app", str(tmp_path / "app")) as port:
         a = browser(port)
         assert a.login(EMAIL, password) == 200
@@ -125,11 +125,10 @@ def test_a_request_to_the_public_host_is_served_and_one_to_any_other_host_or_non
         assert a("GET", "/api/me")[0] == 200                                # still logged in
 
 
-def test_a_request_that_changes_anything_is_taken_only_from_the_public_origin(port, owner, password, company, tmp_path):
+def test_a_request_that_changes_anything_is_taken_only_from_the_public_origin(port, owner, password, company):
     person, = owner.execute("SELECT person FROM memberships").fetchone()
-    slug = tender(owner, tmp_path, company)
-    assign(owner, company, slug, person, "owner")
-    a, to, made = browser(port), f"/api/projects/{slug}/changes", edit(person, "Kolla")
+    slug, _ = tender(owner, company, person)
+    a, to, made = browser(port), f"/api/projects/{slug}/status", {"status": "won"}
     assert a.login(EMAIL, password) == 200
     for origin in ["http://estim.example", "https://estim.example:8443", "http://estim.example:443",
                    "https://evil.example", "https://estim.example.evil.example", "null", "http://[", None]:
@@ -139,8 +138,8 @@ def test_a_request_that_changes_anything_is_taken_only_from_the_public_origin(po
             status, _, said = a(method, path, body, {"Origin": origin})
             assert (status, json.loads(said)) == (403, {"error": "a change is taken only from the app's own page"}), (
                 origin, path)
-    assert a("GET", "/api/changes")[:3:2] == (200, b"")                     # nothing stored, and still logged in
-    assert a("POST", to, made)[0] == 201                                    # from the public origin it is taken
+    assert [p["bid"] for p in json.loads(a("GET", "/api/projects")[2])] == [None]    # as it was, and still logged in
+    assert a("POST", to, made)[0] == 200                                    # from the public origin it is taken
 
 
 def test_the_session_is_a_host_cookie_that_is_secure_and_a_cookie_under_the_old_name_is_no_session(port, password):
@@ -168,7 +167,7 @@ def test_a_public_origin_on_this_machine_still_gets_a_secure_host_cookie(port, p
 
 
 def test_every_reply_tells_the_browser_to_stay_on_https(port, password, tmp_path):
-    invent(tmp_path)
+    built(tmp_path)
     anyone, a = browser(port), browser(port)
     assert a.login(EMAIL, password) == 200
     replies = [a("GET", "/assets/main.js"), a("GET", "/api/nothing"),
@@ -271,7 +270,7 @@ def test_public_is_an_https_origin_as_a_browser_writes_it_and_only_the_load_bala
             serve.public_origin(refused)
     monkeypatch.setenv("DATABASE_URL", f"host='{tmp_path}'")                # no database: nothing here may start
     for flags, why in [(["--public", PUBLIC, "--host", "localhost"], "--public listens on 127.0.0.1 only"),
-                       (["--host", "0.0.0.0"], "a remote PostgreSQL-backed listener needs --public")]:
+                       (["--host", "0.0.0.0"], "a remote listener needs --public")]:
         with pytest.raises(SystemExit) as stopped:
             serve.main([*flags, "--port", "0"])
         assert stopped.value.code == 2 and why in capsys.readouterr().err

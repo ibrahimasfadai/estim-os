@@ -799,8 +799,7 @@ def drawing_counts(refs, index, dup, overlap) -> dict:
     line quoted a row of four of its luminaires and one of another kind. A page where no quote names labels is empty,
     and code has no count there: on the school a line for taking down the old luminaires quoted a note on one sheet,
     which also prints the new luminaire the line quotes on another. Where refs quote two pages that overlap, as overlap
-    (overlaps) says, and count a label on both, the later page leaves out the places of it that stand on both. The
-    rules of drawingCount in app/src/lib/marks.ts."""
+    (overlaps) says, and count a label on both, the later page leaves out the places of it that stand on both."""
     out, alone, named = {}, set(), set()
     for r in refs:
         key = dup.get((r["d"], r["p"]), (r["d"], r["p"]))

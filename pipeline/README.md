@@ -86,7 +86,7 @@ The AI gateway counts what each request costs. An ordinary run keeps the token c
 
 While it reads a run, the process holds the run's `lock` with its pid in it, and a second process on the same run waits
 until the first ends. It writes an event to `events.jsonl` when a step starts, ends, waits or fails, and when the
-invocation ends; `--plan` writes none. SIGTERM, the API's cancel, ends the process at once with the event that it was
+invocation ends; `--plan` writes none. SIGTERM ends the process at once with the event that it was
 cancelled: requests under way are dropped, the folder is left as it is, and `--run-id` continues it.
 
 ### Sources during an ordinary reading
@@ -103,7 +103,7 @@ worker, the reader draws the scheduled group containing a cited page early so th
 ## Development reading
 
 The normal reading uses the steps below. To try the whole reading in development, add `--integrated` or set
-`ESTIM_INTEGRATED=1` for the process starting the reader, including the development API. Keep the same flags on
+`ESTIM_INTEGRATED=1` for the process starting the reader. Keep the same flags on
 resume and for `--plan`. The integrated reader refuses `--mask-amounts` because numbered sources can reveal
 printed text when rechecked. The reader records its model, thinking levels, experiment and form limit with the run.
 `--form-limit` sets the reply form's output limit in tokens, 65,536 by default.
@@ -136,7 +136,7 @@ the customer. Only the final check writes the bundle.
 ### Fast development reader and quality checks
 
 `--integrated --fast` selects Flash at low thinking with up to eight concurrent generation requests. The
-development API can opt in with `ESTIM_INTEGRATED=1` and `ESTIM_FAST_READING=1`. Available reservations can
+environment selects it with `ESTIM_INTEGRATED=1` and `ESTIM_FAST_READING=1`. Available reservations can
 reduce concurrency. This path uses local similarity search and grouped advisory decisions. The planner
 receives checked requirements, counts and page summaries. Sections still see the selected original pages.
 
@@ -230,9 +230,8 @@ Managed jobs).
 Percentages are worked out after all other posts, in the plan's order, so one can stand above the posts it is a
 percentage of. The app and the API follow the same order.
 
-Each new integrated run starts with a `.replaceable` file. The API removes it before listing a finished run.
-The reader protects finished runs without this file, including older results. Older API versions leave
-the file in place. Use `--from` with a new run ID to change an estimate the app has served. This copies
+Each new integrated run starts with a `.replaceable` file. The reader protects finished runs without this file,
+including older results. Use `--from` with a new run ID to change such an estimate. This copies
 the prior work and request history and keeps the original estimate and edits.
 For an interrupted, unpublished run, continue with `--run-id` and the same settings.
 An interrupted integrated copy needs its unchanged source. For copies
@@ -445,16 +444,16 @@ Make a whole new reading of a test tender only when the orchestrator says so.
    post's quantity by the same rule, with the run's `b/labels.json` and `b/overlaps.json`. A `src` of `null` is
    removed and not counted as dropped. Then no post shows a surer mark than holds for its number: a post
    at `B` or `R` becomes `A` where code counts the labels its `qtyRefs` name and gets another number, where it is `R`
-   and code has no count, and where a count at `A` names it and holds its number; the app shows code's number in the
-   post's row. A post where code gets another number also gets a flag of kind `motstrid`, `count-<nr>`, that names it
+   and code has no count, and where a count at `A` names it and holds its number.
+   A post where code gets another number also gets a flag of kind `motstrid`, `count-<nr>`, that names it
    and both counts and carries its `qtyRefs`: it says that the two differ, not which is right. A product at `R`
    becomes `A` where a post it names is `A` or `SM`; one that names no post, and a row of the reading's own tables at
    `R` that prints a number, stay `R` only when code's count of the labels their own refs name is the product's quantity
    or one of the row's numbers. `B` is left alone. The hours are counted after. A count taken from a drawing, one with a
    number that quotes a drawing page and whose `src` did not check, is a guide count when its `guide` checked, and so is
    each post it names; its mark stays. On the school the frame description says the plans are a guide and the contractor
-   verifies and adapts, and the sensor counts read as counted. Such a count can move either way, so the app shows it and
-   its posts as `ca`, and a click shows the tender's line. Nothing here fails a run.
+   verifies and adapts, and the sensor counts read as counted. Such a count can move either way, and
+   `b/guides.json` keeps the tender's line for it and its posts. Nothing here fails a run.
 
    Last, a quality reading gets the table `drawing-counts` (`drawings.py`): how many of a post's things the drawings
    print. A row is one label of one post, with one source for each sheet and in it a ring, `r`, for each place. The
@@ -476,14 +475,13 @@ Make a whole new reading of a test tender only when the orchestrator says so.
 | `lock` | held by the process that reads the run, with its pid in it |
 | `events.jsonl` | one line per event as it happens, `{at, step, event}`: `start`, `end`, `wait` with `why`, or `fail` with `why`, for the steps `guard`, `intake`, each model step that is asked (`list-<n>`, `frame`, `posts-<k>`, `review-a`, `review-b`, `antal`, `docs-<n>`) and `check`; and for the step `run`, a `start` and an `end` with `outcome` (`done`, `stopped`, `refused`, `failed` or `cancelled`) and, but when done or cancelled, `why`. A step whose answer is kept writes none. `why` is English for a person; beside it `reason` names it in one word for an app (see Reasons). The `end` of a model step has `found`, the length of each list in the answer it passes on by the answer's key, as `{"krav": 112, "sidor": 26}` or `{"sections": 6, "tables": 2, "fill": 8, "outline": 41, "aside": 5}`; the `found` of `list-<n>` has `dropped`, how many quotes code removed from its answer; the `start` and `end` of `posts-<k>` have `section`, the name the frame gave that section. An event written before these were added has neither |
 | `files.json` | the file check, per file `name`, `bytes`, `kind` (`pdf`, `docx`, `xlsx`, `csv`, `image`, `duplicate` or `unread`), `pages`, `duplicate_of` (the name of the file it repeats byte for byte), when unread, `why` and `reason`, `ocr_drawings`, how many of its drawing pages intake read from the picture with no label in their text layer, and `ocr_empty`, how many of its pages intake read from the picture and found no text on, each when there are any |
-| `log.txt` | what the process printed, when the API started it |
 | `intake/<doc>.json` | while intake is unfinished: what it made of each file it has read, the file's `sha256` and its `pages` and `approx`, or `why` it does not open; a file whose bytes differ is read again. Removed once `intake.json` is written, and by `--fresh` |
 | `intake.json` | files with `id` (`D1`...), `name`, `sha256`, `kind`, `why` when unread, and per page `w`, `h`, `text`, `ocr`, `duplicate_of`, `drawing`, `labels` |
 | `b/lines/<doc>.json` | `LinesFile`: per page, `[x, y, w, h, text]` in percent |
 | `b/manifest.json` | `Manifest` |
-| `b/labels.json` | code's label index, `{doc: {page: {label: [[x, y], ...]}}}`, each page of A3 or larger without its legend's rows (see Check); the app draws a count's marks from it |
-| `b/overlaps.json` | the drawing pages that show one part of a floor with an earlier page, `{doc: {page: {d, p, at: {label: [[x, y], ...]}}}}`, by code's label index (see Check); a count over both pages counts the places in `at` once, in the check, the app and the scorecard. A result built before it counted every place of each page |
-| `b/guides.json` | the guide counts and the posts that rest on them, `{counts: {row id of the counts table: guide}, posts: {post nr: [guide, ...]}}`, each guide the checked line where the tender says the drawing the count was taken from is only a guide (see Check); the app and the scorecard read it. A result built before it shows none |
+| `b/labels.json` | code's label index, `{doc: {page: {label: [[x, y], ...]}}}`, each page of A3 or larger without its legend's rows (see Check); the check and the scorecard count with it |
+| `b/overlaps.json` | the drawing pages that show one part of a floor with an earlier page, `{doc: {page: {d, p, at: {label: [[x, y], ...]}}}}`, by code's label index (see Check); a count over both pages counts the places in `at` once, in the check and the scorecard. A result built before it counted every place of each page |
+| `b/guides.json` | the guide counts and the posts that rest on them, `{counts: {row id of the counts table: guide}, posts: {post nr: [guide, ...]}}`, each guide the checked line where the tender says the drawing the count was taken from is only a guide (see Check); the scorecard reads it. A result built before it shows none |
 | `b/files.json` | the file check again, written with the result just before `bundle.json`. The app takes the files a result did not read only from it, so a result built before it, which names them itself in `unrendered`, shows what it showed until it is built again. In an `intake.json` made before the file check kept `why`, a file is unread only for its kind, and its reason is the kind's |
 | `b/pages/<doc>-<n>.webp`, `b/thumbs/<doc>-<n>.webp` | page images, 1400 px wide (drawings 4000 px on the long side), thumbs 180 px wide |
 | `cuts/<doc>-<key>.pdf` | a PDF of the chosen pages of a tender PDF, `key` from the PDF's sha256 and the pages; made once, so a continued run names the same file |

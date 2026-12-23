@@ -1,8 +1,8 @@
 // bun test injects describe/test/expect as globals; declared here so the app tsconfig (no bun types) stays clean.
 declare const test: (name: string, fn: () => void) => void
 declare const expect: (v: unknown) => { toBe(x: unknown): void; toEqual(x: unknown): void }
-import type { LinesFile, Ref } from '../types/bundle'
-import { chipNames, quoted, refKey, refLabel, resolveQuote } from './refs'
+import type { Ref } from '../types/bundle'
+import { chipNames, quoted, refKey, refLabel } from './refs'
 
 const short = (d: string) => ({ D1: 'Beskr.', D2: 'Plan' })[d] ?? d
 const pages = (d: string) => (d === 'D2' ? 1 : 12)
@@ -37,7 +37,7 @@ test('one source listed twice is one source, with one name', () => {
   expect(names([r, { d: 'D1', p: 5, q: 'annat' }, { ...r }])).toEqual(['Beskr. s. 5 · 1', 'Beskr. s. 5 · 2', 'Beskr. s. 5 · 1'])
 })
 
-test('a text is quoted when a quote of the refs prints it, as resolveQuote matches', () => {
+test('a text is quoted when a quote of the refs prints it, whatever its case and spaces', () => {
   const refs: Ref[] = [{ d: 'D1', p: 1, q: 'Laddboxhållare Polebox 270 S' }, { d: 'D1', p: 1 }]
   expect(quoted('Polebox 270 S', refs)).toBe(true)
   expect(quoted('POLEBOX  270 s', refs)).toBe(true)
@@ -53,11 +53,4 @@ test('a code the reading shortened from a word of the quote is not quoted', () =
   expect(quoted('D70-S195', refs)).toBe(true)
   expect(quoted('D70', refs)).toBe(true)
   expect(quoted('S19', refs)).toBe(false)
-})
-
-test('a word broken over two lines, quoted joined as the check step keeps it, is boxed on both lines', () => {
-  const lines: LinesFile = [[[10, 34, 60, 2, 'Kabelstegen monteras under bjälk'], [10, 37, 55, 2, 'laget i hela korridoren.']]]
-  expect(resolveQuote(lines, 1, 'monteras under bjälklaget i hela')?.map((r) => r[1])).toEqual([34, 37])
-  expect(resolveQuote(lines, 1, 'bjälklaget')?.map((r) => r[1])).toEqual([34, 37])
-  expect(resolveQuote(lines, 1, 'monteras under bjälksaget i hela')).toBe(null)
 })

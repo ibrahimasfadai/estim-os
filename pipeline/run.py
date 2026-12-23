@@ -571,9 +571,9 @@ def result(run: Path, data: dict, draft: dict, created: str) -> tuple[dict, dict
             scope = draft.get("pages", {}).get("sections", {})     # a reading that gave up its plan has none
             if counted := drawings.table(bundle, data, index, overlap, lines, scope):
                 bundle["tables"].append(counted)
-    return {"b/labels.json": index,     # code's label index: the app draws a count's marks from it
-            "b/overlaps.json": overlap,     # and counts a shared place once
-            "b/guides.json": guided,     # the counts and posts the app shows as "ca", with the tender's line
+    return {"b/labels.json": index,     # code's label index, which counts are checked by
+            "b/overlaps.json": overlap,     # the places two sheets share, counted once
+            "b/guides.json": guided,     # the counts and posts the tender calls only a guide, with its line
             "b/files.json": file_check(data),     # the result's file check: see pipeline/README.md
             "bundle.json": bundle}, checked
 

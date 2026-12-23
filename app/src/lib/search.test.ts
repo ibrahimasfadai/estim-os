@@ -2,9 +2,9 @@
 declare const describe: (name: string, fn: () => void) => void
 declare const test: (name: string, fn: () => void) => void
 declare const expect: (v: unknown) => { toBe(x: unknown): void; toEqual(x: unknown): void; toBeNull(): void }
-import type { Doc, Flag, LinesFile, Post, ProjectBundle } from '../types/bundle'
+import type { Doc, Flag, Post, ProjectBundle } from '../types/bundle'
 import type { Cited } from '../types/review'
-import { coverage, linesCorpus, quotesCorpus, search } from './search'
+import { coverage, quotesCorpus, search } from './search'
 
 const doc = (id: string, pages: number): Doc => ({ id, name: id, short: id, group: 'EL', type: '', file: `${id}.pdf`, kind: 'pdf', view: 'page', relevant: true, pages: Array.from({ length: pages }, () => ({ status: 'read' as const, summary: '' })) })
 const post = (nr: string, name: string, d: string, p: number, line = 1): Post => ({ nr, sec: '1', name, q: 1, unit: 'st', t: 1, lvl: 'B', refs: [{ d, p, q: name, line, endLine: line }] })
@@ -20,7 +20,6 @@ function bundle(o: Partial<ProjectBundle> = {}): ProjectBundle {
   }
 }
 const cited = (d: string, p: number, q: string, line = 1, endLine = 2): Cited => ({ d, p, line, endLine, q, name: `${d}-${p}.webp`, boxes: [[10, 20, 30, 2]], ar: 1.4, ocr: false })
-const line = (t: string): LinesFile[number][number] => [10, 10, 50, 2, t]
 
 describe('a private reading: the quotes of its final citations', () => {
   // a post cites lines 1-2 of page 1; a question cites line 5 of page 2; a requirement quotes lines 1-2 of page 2
@@ -49,28 +48,6 @@ describe('a private reading: the quotes of its final citations', () => {
 
   test('one character searches nothing', () => {
     expect(search(b, 'k', corpus)).toEqual({ posts: [], lines: [], asks: [], nLines: 0, pages: 0, linked: 0 })
-  })
-})
-
-describe('a run with every printed line', () => {
-  const b = bundle()
-  const corpus = linesCorpus(b, { D1: [[line('Kabel EKK 3G1,5')], [line('Kabel FK till pump'), line('Kabel i mark')], [line('Belysning')]] })
-
-  test('the pages the word stands on, and how many a source of the calculation overlaps', () => {
-    expect(coverage(search(b, 'kabel', corpus), 'kabel')).toBe('"kabel" finns på 2 sidor i underlaget. 1 av dem är kopplade till kalkylen. 1 sida saknar koppling.')
-    expect(coverage(search(b, 'ekk', corpus), ' EKK ')).toBe('"EKK" finns på 1 sida i underlaget. Alla är kopplade till kalkylen.')
-  })
-
-  test('a word is found on its own printed line, the next line shown after a short one', () => {
-    const r = search(b, 'mark', corpus)
-    expect(r.lines.map((l) => [l.p, l.line])).toEqual([[2, 2]])
-    expect(search(b, 'pump', corpus).lines[0].cut).toEqual({ pre: 'Kabel FK till ', mid: 'pump', post: ' Kabel i mark' })
-  })
-
-  test('a post found where the text has no hit', () => {
-    const r = search(b, 'stege', corpus)
-    expect(r.posts.map((p) => p.nr)).toEqual(['1.1'])
-    expect(coverage(r, 'stege')).toBe('Ingen träff i underlagets text.')
   })
 })
 

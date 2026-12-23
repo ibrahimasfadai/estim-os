@@ -64,7 +64,7 @@ jobs:
         timeout-minutes: 150    # twice the longest part on 14 Dec 2026; Claude and the issue keep their time
         env:
           PART: ${{ steps.last.outputs.part }}
-        run: .venv/bin/python .github/scripts/nightly.py mutate
+        run: PATH="$(pg_config --bindir):$PATH" .venv/bin/python .github/scripts/nightly.py mutate
       - name: Claude reads each fault no test caught
         if: always() && steps.mutate.outcome == 'success'
         uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f    # v1
@@ -89,10 +89,10 @@ jobs:
             Read the code around each entry, and the tests, and put it in one of three. A real gap: a user or the
             scorecard could see the change and no test would fail on it; name the test file, and the case that
             should fail. Not measured: a test would fail on it, but mutmut did not run that test, as it does not see
-            a test that starts the file as a program, and credits a fixture that a module's cases share to the
-            first case alone; name that test. Changes nothing: say why in a few words, such as a log's wording, an
-            equal value or a branch nothing reaches. Then set tonight's list against the last one: new, still
-            there, or closed (gone tonight).
+            a test that starts the file as a program, skips one that starts a worker, and credits a fixture that a
+            module's cases share to the first case alone; name that test. Changes nothing: say why in a few words,
+            such as a log's wording, an equal value or a branch nothing reaches. Then set tonight's list against the
+            last one: new, still there, or closed (gone tonight).
 
             Write, with the Write tool, to ${{ github.workspace }}/nightly/nightly.md, in Markdown, at most 7000
             characters: first the line "Real gaps: <n> of <m>", n the real gaps and m the entries; then each real

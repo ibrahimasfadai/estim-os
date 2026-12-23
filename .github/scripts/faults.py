@@ -131,7 +131,8 @@ def summary(lines: dict[str, set[int]], faults: list[dict]) -> str:
                    "```diff\n" + "\n".join(f["change"]) + "\n```\n")
     for (path, function), at in sorted(unseen.items()):
         out.append(f"### {path}:{min(at)}, no tests ({function}, {len(at)} faults)\n\nNo test ran this function "
-                   "inside pytest's process; mutmut does not see a test that starts its file as a program.\n")
+                   "inside pytest's process; mutmut does not see a test that starts its file as a program, "
+                   "and skips one that starts a worker.\n")
     return "\n".join(out)
 
 

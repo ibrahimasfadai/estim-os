@@ -186,6 +186,8 @@ def ready(child):
 
 @pytest.fixture
 def environment(services, owner, bucket, tmp_path):
+    if "MUTANT_UNDER_TEST" in os.environ:    # with these the job faults often runs into its 20 minutes
+        pytest.skip("mutmut does not run the tests that start a worker")
     cloud = fake.Private(bucket, PROJECT)
     server = fake.server(cloud, 0)
     threading.Thread(target=server.serve_forever, daemon=True).start()

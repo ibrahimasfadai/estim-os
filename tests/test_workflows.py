@@ -212,7 +212,7 @@ jobs:
         timeout-minutes: 150    # twice the longest part on 14 Dec 2026; Claude and the issue keep their time
         env:
           PART: ${{ steps.last.outputs.part }}
-        run: .venv/bin/python .github/scripts/nightly.py mutate
+        run: PATH="$(pg_config --bindir):$PATH" .venv/bin/python .github/scripts/nightly.py mutate
       - name: Claude reads each fault no test caught
         if: always() && steps.mutate.outcome == 'success'
         uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f    # v1
@@ -350,7 +350,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6    # v2
       - run: ./setup
       - name: faults planted in the Python lines the pull request changed, and the ones no test caught
-        run: .venv/bin/python .github/scripts/faults.py HEAD^1
+        run: PATH="$(pg_config --bindir):$PATH" .venv/bin/python .github/scripts/faults.py HEAD^1
 """, "development.yml": r"""
 name: development
 on:
@@ -1181,7 +1181,8 @@ Tests that ran it: tests/test_grade.py::test_grade
 
 ### pipeline/check.py:12, no tests (bonus, 2 faults)
 
-No test ran this function inside pytest's process; mutmut does not see a test that starts its file as a program.
+No test ran this function inside pytest's process; mutmut does not see a test that starts its file as a program, \
+and skips one that starts a worker.
 """
 
 
@@ -1192,7 +1193,8 @@ that ran it, and each function no test ran, once for all its faults.
 
 ### pipeline/check.py:8, no tests (curve, 7 faults)
 
-No test ran this function inside pytest's process; mutmut does not see a test that starts its file as a program.
+No test ran this function inside pytest's process; mutmut does not see a test that starts its file as a program, \
+and skips one that starts a worker.
 """
 LATE = """## Planted faults
 
@@ -1222,7 +1224,8 @@ fault that survived the tests that ran it, and each function no test ran, once f
 
 ### pipeline/check.py:12, no tests (bonus, 2 faults)
 
-No test ran this function inside pytest's process; mutmut does not see a test that starts its file as a program.
+No test ran this function inside pytest's process; mutmut does not see a test that starts its file as a program, \
+and skips one that starts a worker.
 """
 STOPPED = """## Planted faults
 

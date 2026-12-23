@@ -435,12 +435,15 @@ Make a whole new reading of a test tender only when the orchestrator says so.
 
    Last, a quality reading gets the table `drawing-counts` (`drawings.py`): how many of a post's things the drawings
    print. A row is one label of one post, with one source for each sheet and in it a ring, `r`, for each place. The
-   labels are those in the `code` of the post's purchase rows and in its own text, looked up in `b/labels.json`
-   without the rows of a table or a legend. A label printed once on each of several sheets counts once, when no more
-   are bought. A post has rows only when the drawings print at least as many as it says and no other post has one of
-   its labels. `lvl` is `R` when the pieces of its purchase rows bear the drawings out, and then the app's button takes
-   their number; it is `A` when the button keeps the post's own. A sheet of the post's section that was read from its
-   picture and not counted has a row without a label. The table changes no post and no hour.
+   labels are those in the `code` of the post's purchase rows, looked up in `b/labels.json` without the rows of a table
+   or a legend. A row with another code, as a product code, has the labels its quotes name, and a post whose rows give
+   none has those of its `name`. A post with labels also has those its own text names that no purchase row and no other
+   post has. A label printed once on each of several sheets counts once, when no more are bought. A post has rows only
+   when the drawings print at least as many as it says and no other post has one of its labels. `lvl` is `R` when the
+   pieces of its purchase rows bear the drawings out, and then the app's button takes their number; it is `A` when the
+   button keeps the post's own, as when only its `name` gives the labels or a row's quotes name several and the post's
+   text not all of them. A sheet of the post's section that was read from its picture and not counted has a row without
+   a label. The table changes no post and no hour.
 
 ## Run folder
 

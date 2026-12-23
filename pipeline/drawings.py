@@ -1,5 +1,5 @@
 """How many of a post's things the drawings print, and where. No model is asked. A lamp list names a lamp by the label
-that the plans print at each one, A1p or S4. The reading writes that label as the code of its purchase row, and code
+that the plans print at each one, A1p or S4. The reading writes that label in a purchase row or in a post, and code
 looks up the same text among the printed labels (intake.labels). The count is a table of its own beside the posts. It
 changes no post and no hour: the estimator sees it with a ring on each thing, and decides."""
 from bisect import bisect_left
@@ -16,16 +16,21 @@ REACH = 12     # heights of a text: how far the next text of its row and the oth
 def table(bundle: dict, data: dict, index: dict, overlap: dict, lines: dict, scope: dict) -> dict | None:
     """A row for each label of a post, with a source for each sheet that holds a ring for each place it is printed.
 
-    A post in pieces has the labels of its purchase rows, and those its own text names that have no row and no other
-    post: a lamp the client supplies is mounted but not bought. A row that several posts share gives a label to those
-    whose text names it. A post has no rows here when another post has one of its labels, for then nothing says which
-    lamp is whose, or when the drawings print fewer than it says: a drawing can show one flat of many.
+    A post in pieces has the labels of its purchase rows. A row's label is its code or, when that is no printed label,
+    as a product code, what its quotes name: those that the post's own text names too, if any. A row that several posts
+    share gives a label only to those whose text names it. A post whose rows give no label has those of its name. A
+    label found in one of these places is not taken from a later one: a frame quotes the lamp that another post buys.
+    A post with rows also has the labels its own text names that have no row and no other post: a lamp the client
+    supplies is mounted but not bought. A post has no rows here when another post has one of its labels, for then
+    nothing says which lamp is whose, or when the drawings print fewer than it says: a drawing can show one flat of
+    many.
 
     The rows are marked R, and the app's button takes their number, when the reading's own list of the post's things
     bears it out: its pieces are within AGREE of what the drawings print for the same labels, and at most MOST times the
-    post's number, for a bathroom with three lamps is counted in bathrooms. They are marked A otherwise, and where the
-    post's number already is what the drawings print for its list: a label that only the text names can be there to say
-    that the lamp is not in the post.
+    post's number, for a bathroom with three lamps is counted in bathrooms. They are marked A otherwise. They are also
+    marked A where only the post's name gives the labels, and where a row's quotes name several and the post's text
+    not all of them: one can be there to compare with. So they are where the post's number already is what the drawings
+    print for its list: a label that only the text names can be there to say that the lamp is not in the post.
 
     A sheet that the plan gave the post's section and whose print is no text gives a row without a label or a ring."""
     pages = {(f["id"], p["p"]): p for f in data["files"] for p in f["pages"] if not p.get("duplicate_of")}
@@ -41,17 +46,40 @@ def table(bundle: dict, data: dict, index: dict, overlap: dict, lines: dict, sco
             means.setdefault(v[:-1], set()).add(v)
 
     posts = {p["nr"]: p for p in bundle["posts"]}
-    said = {nr: {v for word in " ".join(p.get(k) or "" for k in ("name", "basis", "note")).split()
-                 for v in named(word.strip(",.:;()"), means)} for nr, p in posts.items()}
+
+    def told(*texts):
+        return {v for text in texts for word in (text or "").split() for v in named(word.strip(",.:;()"), means)}
+
+    said = {nr: told(p["name"], p.get("basis"), p.get("note")) for nr, p in posts.items()}
     listed, holders = defaultdict(list), defaultdict(set)
+
+    def give(nr, labels, row):
+        for v in labels:
+            holders[v].add(nr)
+        if labels and row["unit"] == "st":
+            listed[nr].append((labels, row["q"] or 0))
+
+    uncoded = []
     for row in bundle["products"]:
         labels = named(row.get("code") or "", means)
         for nr in posts.keys() & row["posts"]:
             if own := labels if len(row["posts"]) == 1 else labels & said[nr]:
-                for v in own:
-                    holders[v].add(nr)
-                if row["unit"] == "st":
-                    listed[nr].append((own, row["q"] or 0))
+                give(nr, own, row)
+            else:
+                uncoded.append((row, nr))
+    coded, unsure = set(holders), set()
+    for row, nr in uncoded:
+        labels = told(*(ref.get("q") for ref in row["refs"]))
+        if len(labels) > 1 and labels - said[nr]:
+            unsure.add(nr)
+        if len(row["posts"]) > 1 or labels & said[nr]:
+            labels &= said[nr]
+        give(nr, labels - coded, row)
+    titled = {nr: told(posts[nr]["name"]) - holders.keys()
+              for row, nr in uncoded if row["unit"] == "st" and nr not in listed}
+    for nr, labels in titled.items():
+        unsure.add(nr)
+        give(nr, labels, posts[nr])
     rows = []
     for nr, post in posts.items():
         bought = {v for own, _ in listed[nr] for v in own}
@@ -68,7 +96,7 @@ def table(bundle: dict, data: dict, index: dict, overlap: dict, lines: dict, sco
         if sum(n.values()) < post["q"]:
             continue
         pieces, drawn = sum(q for _, q in listed[nr]), sum(n[v] for v in bought)
-        agree = (abs(drawn - pieces) <= AGREE * pieces and pieces <= MOST * post["q"]
+        agree = (nr not in unsure and abs(drawn - pieces) <= AGREE * pieces and pieces <= MOST * post["q"]
                  and (drawn != post["q"] or drawn == sum(n.values())))
         rows += [{"cells": {"what": v, "n": n[v]}, "lvl": "R" if agree else "A", "posts": [nr],
                   "refs": [{"d": d, "p": p, "r": [ring(box, pages[d, p]) for box in boxes]}
@@ -83,12 +111,18 @@ def table(bundle: dict, data: dict, index: dict, overlap: dict, lines: dict, sco
 
 
 def named(word: str, means: dict[str, set[str]]) -> set[str]:
-    """The printed labels of a word: its own, or A2p, A2v and A2s for "A2p/v/s" as a lamp list writes them, and then
-    none when one of them is not printed."""
+    """The printed labels of a word: its own, or those of A2p, A2v and A2s for "A2p/v/s" as a lamp list writes them. For
+    two lamps, "A2p/A3p" or "A2/3", none when one of them is not printed."""
     if word in means:
         return means[word]
     head, *rest = word.split("/")
-    parts = [means.get(w, set()) for w in (head, *(w if len(w) > 2 else head[:-len(w)] + w for w in rest))]
+    parts = [means.get(head, set())]
+    for w in rest:
+        labels = means.get(w if len(w) > 2 else head[:-len(w)] + w, set())
+        if w.isalpha() and len(w) <= 2:     # a kind of the same lamp, which need not be drawn
+            parts[0] = parts[0] | labels
+        else:
+            parts.append(labels)
     return set().union(*parts) if all(parts) else set()
 
 

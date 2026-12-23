@@ -136,10 +136,7 @@ def _row(t) -> dict:
 
 
 def snapshot(runs: Path, slug: str, run: str, c: dict) -> dict | None:
-    return post_snapshot(load(runs / slug / run / "bundle.json"), slug, run, c)
-
-
-def post_snapshot(bundle: dict, slug: str, run: str, c: dict) -> dict | None:
+    bundle = load(runs / slug / run / "bundle.json")
     post = next((p for p in bundle["posts"] if p["nr"] == c["key"]), None)
     if c["kind"] == "override" and post is None:
         raise Invalid(f"no post {c['key']} in {slug}/{run}")

@@ -42,13 +42,10 @@ def mirror(db: Connection, project: str, output: Path) -> dict:
     with backup.isolated(output) as stage, db.transaction():
         backup.freeze(db)
         recovery.bindings(db)
-        managed = {t for t, in db.execute("SELECT id::text FROM tenders WHERE managed")}
         expected = {}
         incomplete = set()
         projects = versions = 0
         for tender, firm in recovery.retained(db).items():
-            if tender not in managed:
-                continue
             rows = db.execute("""
                 SELECT b.suffix,v.tender,v.id,v.size,v.digests,v.generations,v.sha256,u.state,j.verified->>v.id::text,
                        u.state IN ('open','cancelled') AND j.id IS NULL
@@ -59,7 +56,7 @@ def mirror(db: Connection, project: str, output: Path) -> dict:
             """, (tender, firm, project)).fetchall()
             require(rows, "check managed upload, firm bucket and project")
             require(sum(r[3] for r in rows) <= MAX_UPLOAD, "check upload size")
-            recovery.verify(db, tender, stage)
+            recovery.verify(db, tender)
             projects += 1
             for suffix, target, version, size, digests, generations, sha, state, verified, unsubmitted in rows:
                 require(re.fullmatch("[0-9a-f]{20}", suffix), "check firm bucket")

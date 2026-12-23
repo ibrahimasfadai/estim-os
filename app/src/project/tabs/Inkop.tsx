@@ -1,4 +1,4 @@
-/** Inköpslista: one row per product of the result, each the article the electrician buys, with the posts that take it,
+/** Inköp: one row per product of the result, each the article the electrician buys, with the posts that take it,
  * its count and its make, and under a known make its pages. The rows, counts and makes are the reading's. The code and
  * the E-nummer are not on the row (reference design §12). */
 import type { Product, Ref } from '../../types/bundle'
@@ -54,7 +54,7 @@ export default function Inkop() {
   const ps = b.products
   return (
     <div style={MAIN}>
-      <section className="card" data-testid="inkop-list" aria-label="Inköpslista" style={{ overflow: 'hidden' }}>
+      <section className="card" data-testid="inkop-list" aria-label="Inköp" style={{ overflow: 'hidden' }}>
         <CardHead title="Vad behöver köpas in" count={ps.length ? plural(ps.length, 'produkt', 'produkter') : undefined} />
         {ps.length > 0 && (
           <div style={{ overflowX: 'auto' }}><div style={{ minWidth: 640 }}>

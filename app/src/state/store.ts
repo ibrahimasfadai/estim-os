@@ -79,7 +79,7 @@ export const forgetProjects = () => useStore.setState({ added: [], proj: {} })
 /** Opens the Källpanel after its X. A wide panel stays wide. */
 export function showPanel() { const { ui, setUi } = useStore.getState(); if (ui.panel === 'closed') setUi({ panel: 'open' }) }
 
-// ---- helpers (U2): thin wrappers over patch(), used by Moment, Översikt and Inställningar ----
+// ---- helpers (U2): thin wrappers over patch(), used by Kalkyl and Översikt ----
 const P = (id: ProjectId, fn: (s: ProjState) => void) => useStore.getState().patch(id, fn)
 /** Set or clear part of a post override. Pass undefined to clear that part. */
 export function setOverride(id: ProjectId, nr: string, part: { q?: number | undefined; t?: number | undefined }) {

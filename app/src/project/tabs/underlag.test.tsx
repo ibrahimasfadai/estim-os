@@ -61,7 +61,7 @@ test('a link from another tab opens the file at its page with the item dark and 
   const name = b.posts.find((x) => x.nr === '2.1')!.name
   const back = { label: backLabel(b, 'moment', 'p:2.1'), to: '/p/kv-tallen/moment?sel=p%3A2.1', y: 0 }
   const linked = draw(<Underlag />, b, { pathname: '/p/kv-tallen/underlag', search: '?doc=el&page=11&sel=p%3A2.1', state: { back } }, { sel: 'p:2.1' })
-  expect(linked).toContain(`Tillbaka till Moment · 2.1 ${name}`)
+  expect(linked).toContain(`Tillbaka till Kalkyl · 2.1 ${name}`)
   expect(linked).toContain('Sida 11 av 33')
   expect(dark(linked)).toEqual(['2.1'])
   expect(linked).toContain('Den här sidan: Gav poster')
@@ -103,7 +103,7 @@ test('a scanned page that gave a post counts as scanned on the list of files and
 test('the way back names the tab and what was open on it', () => {
   const k = { ...invented.krav[0], text: `${'Kabelstegar '.repeat(6)}ska monteras.` }
   const b = { ...invented, krav: [k, ...invented.krav.slice(1)] }
-  expect(backLabel(b, 'moment', 'p:2.1')).toBe(`Moment · 2.1 ${b.posts.find((x) => x.nr === '2.1')!.name}`)
+  expect(backLabel(b, 'moment', 'p:2.1')).toBe(`Kalkyl · 2.1 ${b.posts.find((x) => x.nr === '2.1')!.name}`)
   expect(backLabel(b, 'krav', `k:${k.id}`)).toBe(`Leveranskrav · ${k.text.slice(0, 46).trim()}…`)
   expect(backLabel(b, 'oversikt', 'p:2.1')).toBe('Översikt')
   expect(backLabel(b, 'inkop', 'prod:L1')).toBe('föregående vy')

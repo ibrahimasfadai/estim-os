@@ -19,7 +19,7 @@ test('Öppna i Underlag opens the page with the post dark, and the pill leads ba
   await expect(file).toContainText('Sida 1 av 2')
   await expect(file.locator('[data-focus="true"]', { hasText: '1.3' }).first()).toBeVisible()
   await expect(page.getByRole('complementary', { name: 'Sidan' })).toContainText('1.3Lastbalansering')
-  const pill = page.getByRole('button', { name: 'Tillbaka till Moment · 1.3 Lastbalansering' })
+  const pill = page.getByRole('button', { name: 'Tillbaka till Kalkyl · 1.3 Lastbalansering' })
   await pill.click()
 
   await expect(page).toHaveURL(/\/moment\?sel=p%3A1\.3$/)

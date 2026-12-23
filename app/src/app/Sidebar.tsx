@@ -170,7 +170,7 @@ function ProjectNav({ id }: { id: ProjectId }) {
           <button key={t.key} className={on ? 'b' : 'b hov'} data-testid={`ptab-${t.key}`} onClick={() => nav(`/p/${id}/${t.key}`)} aria-current={on ? 'page' : undefined}
             style={{
               display: 'flex', alignItems: 'center', gap: 10, width: '100%', height: 38, borderRadius: 999, fontSize: 14.5, whiteSpace: 'nowrap',
-              padding: '0 12px 0 24px', marginTop: t.key === 'installningar' ? 8 : 0,
+              padding: '0 12px 0 24px',
               animation: 'pnavIn .32s ease both', animationDelay: `${j * 45}ms`,
               background: on ? 'var(--primary)' : undefined, color: on ? '#fff' : 'var(--ink-2)',
             }}>

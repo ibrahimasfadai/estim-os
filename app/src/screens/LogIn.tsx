@@ -1,6 +1,6 @@
 // The screens before the app starts: log in with the email and password of a person the owner added in Google's
 // console, then back to the page the person came from. "Välj lösenord" asks Google to mail the link to its page that
-// sets a password. While the server is asked who is logged in, the still mark; when it cannot say, one line that tries
+// sets a password. While the server is asked who is logged in, the estim mark; when it cannot say, one line that tries
 // again.
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { EstimIcon } from '../ui/Brand'
@@ -19,7 +19,7 @@ function Column({ children }: { children: ReactNode }) {
   )
 }
 
-export const StartupWait = () => <Column><EstimIcon size={30} still /></Column>
+export const StartupWait = () => <Column><EstimIcon size={30} /></Column>
 
 export const StartupFailed = () => (
   <Column>

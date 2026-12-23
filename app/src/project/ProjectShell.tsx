@@ -10,7 +10,6 @@ import ManagedReading, { type Entry } from '../screens/ManagedReading'
 import Reading from '../screens/Reading'
 import Oversikt from './tabs/Oversikt'
 import Moment from './tabs/Moment'
-import Installningar from './tabs/Installningar'
 import Underlag from './tabs/Underlag'
 import Krav from './tabs/Krav'
 import Mangder from './tabs/Mangder'
@@ -21,7 +20,7 @@ import Fragor from './tabs/Fragor'
 import Kallpanel from './Kallpanel/Kallpanel'
 import { PANEL_TABS, tabOpen } from '../app/nav'
 
-export const TABS = { oversikt: Oversikt, underlag: Underlag, krav: Krav, moment: Moment, inkop: Inkop, mangder: Mangder, anbud: Anbud, fragor: Fragor, installningar: Installningar, komplettera: Komplettera } as const
+export const TABS = { oversikt: Oversikt, underlag: Underlag, krav: Krav, moment: Moment, inkop: Inkop, mangder: Mangder, anbud: Anbud, fragor: Fragor, komplettera: Komplettera } as const
 export type TabKey = keyof typeof TABS
 
 export default function ProjectShell() {

@@ -1,4 +1,4 @@
-// Owner: U2. Small shared pieces for Översikt, Moment and Inställningar.
+// Owner: U2. Small shared pieces for Översikt and Kalkyl.
 import type { CSSProperties, ReactNode } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { useProject } from '../../context'
@@ -7,11 +7,11 @@ import { fmtNum, plural } from '../../../lib/format'
 import { showPanel } from '../../../state/store'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
 
-/** The query param with which Moment shows only the posts whose hours rest on an assumed quantity (truth.ts
+/** The query param with which Kalkyl shows only the posts whose hours rest on an assumed quantity (truth.ts
  * assumedPosts). */
 export const ONLY_ASSUMED = ['mangd', 'antagen'] as const
 
-/** Navigate to another project tab, optionally with a selection, and to Moment with only the assumed posts. Keeps the
+/** Navigate to another project tab, optionally with a selection, and to Kalkyl with only the assumed posts. Keeps the
  * other query params. */
 export function useGoTab() {
   const { id } = useProject()

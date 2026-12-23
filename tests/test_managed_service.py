@@ -719,7 +719,9 @@ def workbook(reply, quantity):
 
 
 def test_only_a_quantity_the_reading_did_not_give_blocks():
-    """Nothing in the app links a requirement to a post or confirms a purchase, so neither holds the download."""
+    """Nothing in the app links a requirement to a post or confirms a purchase, so neither holds the download. The
+    screen shows and marks an assumed purchase's quantity; neither file can mark it, so there it is empty, also once
+    the estimator has changed its post."""
     ref = {"d": "D1", "p": 1, "line": 0, "endLine": 0, "q": "Uttag"}
     posts = [{"nr": nr, "sec": "1", "name": "Uttag", "unit": "st", "q": q, "t": 2, "lvl": lvl, "refs": [ref]}
              for nr, q, lvl in (("1.1", 3, "B"), ("1.2", None, "SM"))]
@@ -733,9 +735,15 @@ def test_only_a_quantity_the_reading_did_not_give_blocks():
 
     first = at([])
     assert first["blocked"] == ["1.2"] and [p["missing"] for p in first["posts"]] == [False, True]
-    assert first["products"][0]["q"] is None and first["hours"] == 6
+    assert first["products"][0]["q"] == 3 and first["hours"] == 6
     filled = at([{"nr": "1.2", "quantity": 5, "revision": first["revision"]}])
     assert not filled["blocked"] and filled["posts"][1]["missing"] and filled["hours"] == 16
+    changed = at([{"nr": "1.1", "quantity": 7, "revision": first["revision"]}])
+    assert changed["products"][0]["q"] == 7
+    for result in (first, changed):
+        book = openpyxl.load_workbook(io.BytesIO(excel(result, [])), data_only=True)
+        assert list(book["Inköp"].values)[1][:3] == ("Uttag", None, "st")
+        assert purchases(result).decode("utf-8-sig").splitlines()[1:] == ["Uttag;;st;"]
 
 
 def test_a_proposal_blocks_nothing_and_the_file_names_it_as_moment_does():

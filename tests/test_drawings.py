@@ -29,8 +29,8 @@ def post(nr, name, q, unit="st", **more):
     return {"nr": nr, "sec": "4", "name": name, "q": q, "unit": unit, "lvl": "A", **more}
 
 
-def row(code, q, *posts, unit="st"):
-    return {"code": code, "q": q, "unit": unit, "posts": list(posts)}
+def row(code, q, *posts, unit="st", quote=""):
+    return {"code": code, "q": q, "unit": unit, "posts": list(posts), "refs": [{"d": "D1", "p": 1, "q": quote}]}
 
 
 def plan(printed):
@@ -86,6 +86,17 @@ def shown(rows, posts):
                  [row("C7", 1, "3.1"), row("A7t", 2, "4.1")], [{"C7": 1, "A7t": 1}, {"C7": 1, "A7t": 1}],
                  {"3.1": (1, 1), "4.1": (2, 2)},
                  id="a board on its plan and its diagram is one, a lamp on each of two plans is two"),
+    pytest.param([post("4.1", "Belysning", 4)],
+                 [row("X-1", 3, "4.1", quote="A1p\nKontor"), row("X-2", 2, "4.1", quote="A2p\nHall")],
+                 [{"A1p": 3, "A2p": 2}], {"4.1": (5, 5)}, id="the rows have product codes and quote the lamp list"),
+    pytest.param([post("4.1", "Vakt A1p", 3), post("4.2", "Vakt A2p", 2)],
+                 [row("X-1", 3, "4.1", quote="A1p, A2p"), row("X-2", 2, "4.2", quote="A1p, A2p")],
+                 [{"A1p": 3, "A2p": 2}], {"4.1": (3, 3), "4.2": (2, 2)}, id="one quote names the lamps of two posts"),
+    pytest.param([post("4.1", "Armatur A1p/v", 20)], [row("X-1", 20, "4.1", quote="Fabrikat")], [{"A1p": 21}],
+                 {"4.1": (21, 20)}, id="only the post's name has the label, with a kind that is not drawn"),
+    pytest.param([post("4.1", "Belysning", 6), post("4.2", "Ramar", 2)],
+                 [row("A1p", 6, "4.1"), row("X-1", 2, "4.2", quote="A1p\nMed ram")], [{"A1p": 6}], {"4.1": (6, 6)},
+                 id="a frame quotes the lamp that another post buys"),
     pytest.param([post("4.1", "Armatur 600x600", 2), post("4.2", "Skena S4", 2, unit="m")],
                  [row("600x600", 2, "4.1"), row("S4", 2, "4.2")], [{"600x600": 5, "S4": 5}], {},
                  id="a size is no label, and metres are not things"),

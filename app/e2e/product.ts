@@ -21,8 +21,9 @@ export const model = (what: { hold?: string[]; spoil?: string[] }) => say(proces
 /** What Google's log-in service is told (tests/standin_identity.py). */
 export const google = (what: object) => say(`${process.env.LOGIN}/standin`, what)
 
+/** What the page shows once it has faded in. */
 export const picture = (page: Page, name: string) =>
-  page.screenshot({ path: fileURLToPath(new URL(`./out/${name}.png`, import.meta.url)) })
+  page.screenshot({ path: fileURLToPath(new URL(`./out/${name}.png`, import.meta.url)), animations: 'disabled' })
 
 export async function logIn(page: Page, email = EMAIL, password = PASSWORD) {
   await page.getByLabel('E-post', { exact: true }).fill(email)

@@ -30,7 +30,7 @@ import { BeforeCard, GrundCard } from './parts/ov-before'
 import { CrewCard, HoursCard } from './parts/ov-hours'
 
 const stored = (slug: string): ProjectBundle =>
-  JSON.parse(readFileSync(new URL(`../../../e2e-live/runs/${slug}/20260101-120000/bundle.json`, import.meta.url), 'utf8'))
+  JSON.parse(readFileSync(new URL(`./stored/${slug}.json`, import.meta.url), 'utf8'))
 
 /** The server's answer for a private reading of b: each post with the hours given, and the total. */
 function answer(b: ProjectBundle, hours: Record<string, number>, total: number): Review {

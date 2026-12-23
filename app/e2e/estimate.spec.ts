@@ -23,12 +23,20 @@ test('the estimate says how many hours, which quantities the tender does not giv
   await expect(page.getByTestId('post-3.1')).toContainText('– st')
   await expect(page.getByTestId('kallpanel')).toContainText('Saknar mängd')
   await picture(page, 'moment')
+  await page.goto(`${READ}/moment?mangd=antagen`)
+  await expect(page.getByTestId(/^post-/)).toHaveCount(1)
+  await expect(page.getByTestId('mo-set')).toContainText('Inte i underlaget · 1 post')
+  await page.getByRole('button', { name: 'Visa alla' }).click()
+  await expect(page.getByTestId(/^post-/)).toHaveCount(6)
 
   await page.getByTestId('ptab-inkop').click()
   await expect(page.getByTestId('inkop-list')).toContainText('4 produkter')
   await expect(page.getByTestId('inkop-1/P2').getByTestId('inkop-q')).toHaveText('240')
   await expect(page.getByTestId('inkop-2/P1')).toContainText('Exempel Ljus')
   await picture(page, 'inkop')
+  // a tab the menu no longer has leads to Översikt
+  await page.goto(`${READ}/anbud`)
+  await expect(page).toHaveURL(`${READ}/oversikt`)
 })
 
 test('a quantity the estimator changes or confirms is theirs, counts at once and can be put back', async ({ page }) => {

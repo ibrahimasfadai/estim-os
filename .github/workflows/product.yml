@@ -1,7 +1,7 @@
 name: product
 # On a clean machine, with no data folder and no key: ./dev starts the product estimators use, and a browser logs in,
 # uploads the invented tender, waits while it is read, opens the estimate, clicks a source and downloads the
-# calculation (app/e2e). The run's artifact holds a picture of each step.
+# calculation (app/e2e/product.spec.ts). The run's artifact holds a picture of each step.
 on:
   pull_request:
   push:
@@ -27,7 +27,7 @@ jobs:
       - run: ./setup
       - run: bunx playwright install-deps chromium
         working-directory: app
-      - run: bun run e2e
+      - run: bun run e2e product.spec.ts
         working-directory: app
       - name: No server and no folder is left after the stop
         run: |

@@ -4,7 +4,7 @@
 
 The app's own origin serves the API, `api/serve.py` at the repository root. The app lists and opens its projects, to a
 person logged in with an account in Google's console. The built app holds the app and no project, since `serve.py` gives
-its files to anyone; `e2e-live/session.spec.ts` checks it. In a deploy `serve.py` serves the built app (`--app dist`); in
+its files to anyone. In a deploy `serve.py` serves the built app (`--app dist`); in
 development vite sends `/api` and `/b` to the address in `ESTIM_API`, as `./dev` does:
 
 ```
@@ -21,14 +21,13 @@ browser kept for Back is loaded anew. See Accounts in `api/README.md`.
 Each change to overrides, settings, reviewed, pageReviewed, anbud, checklist, missing, signoff or notes goes to
 `POST /api/projects/<id>/changes`, which stores it as made by the person logged in. A change the server has not stored
 waits in localStorage (`estim:sync`) with the email of who made it, and only that person's session sends it again, with
-the same id, so one browser can be used by two people in turn. `bun run e2e:live` checks this against a backend it
-starts on the invented runs in `e2e-live/runs`.
+the same id, so one browser can be used by two people in turn.
 
 Nytt projekt sends a dropped tender folder to `POST /api/projects/<slug>` and opens the project on its wait screen,
 which reads `GET /api/projects/<slug>/runs/<run_id>` each second until the result opens. A project being read or
 stopped is listed by the API, so it is found again after the tab is closed. While the files go, the wait screen says
 the percent of them sent. The tab's title says that a reading runs, with the project's name, and how it ended until
-its project is open in the tab the estimator looks at (`src/app/ends.ts`, `e2e-live/ends.spec.ts`).
+its project is open in the tab the estimator looks at (`src/app/ends.ts`, `e2e/reading.spec.ts`).
 `src/app/reading.ts` turns the run's events and file check into the Swedish the screen says. A result reads the file
 check it was built with, `b/<id>/files.json`, and Översikt and Underlag say which files were not read and why, in the
 words of the wait screen; Underlag also names each file whose drawing pages were read from the picture, and each file

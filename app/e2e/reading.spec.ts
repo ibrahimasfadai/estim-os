@@ -27,6 +27,7 @@ test('a tender dropped on Start is read while the estimator does something else,
   await expect(page).toHaveTitle(`Inläst · ${TENDER}`)
   await row.click()
   await expect(page.getByTestId('reading-summary')).toContainText('4 av 5 filer lästa · 4 sidor · 1 lista')
+  await expect(page.getByTestId('export-btn')).toHaveCount(0)
 })
 
 test('a reading that stopped says so, and goes on to the calculation when the estimator continues it', async ({ page }) => {
@@ -40,8 +41,14 @@ test('a reading that stopped says so, and goes on to the calculation when the es
   const row = page.getByTestId(/^list-row-/).first()
   await expect(row).toContainText('Läsningen stannade')
   await row.click()
+  // the server does not take it: the page says so, and offers it again
+  const go = stopped.getByRole('button', { name: 'Fortsätt läsa' })
+  await page.route('**/retry', (r) => r.fulfill({ status: 503 }))
+  await go.click()
+  await expect(stopped).toContainText('Läsningen fortsatte inte.')
+  await page.unroute('**/retry')
   await model({})
-  await stopped.getByRole('button', { name: 'Fortsätt läsa' }).click()
+  await go.click()
   await page.getByRole('link', { name: 'Öppna kalkylen' }).click({ timeout: 30_000 })
   await expect(page.getByTestId('ov-total')).toBeVisible()
 })

@@ -294,8 +294,8 @@ from the environment or `$ESTIM_DATA/.env`, and does not start without them:
 | `GOOGLE_CLOUD_PROJECT` | the project that holds the accounts |
 | `IDENTITY_API_KEY` | an API key of that project that reaches Google's log-in service only, kept in the secret `identity-api-key` |
 
-`IDENTITY_URL` and `GCE_METADATA_HOST` put a stand-in in Google's place, `tests/standin_identity.py`, which the tests,
-`e2e:live` and `./dev` use. `LOCAL_STORAGE`, which `./dev` sets, does the same for the uploads' storage. It may only be
+`IDENTITY_URL` and `GCE_METADATA_HOST` put a stand-in in Google's place, `tests/standin_identity.py`, which the tests
+and `./dev` use. `LOCAL_STORAGE`, which `./dev` sets, does the same for the uploads' storage. It may only be
 `http://127.0.0.1:<port>`: the API does not start on any other address, and without it uses Google's. A log-in asks Google three things:
 
 1. The project's config (`admin/v2/projects/<project>/config`), with the machine's own token from its metadata server;
@@ -354,7 +354,7 @@ route answers 401, whatever the method or path, but the three in `OPEN`, which a
 | `GET /<path>` outside `/api/` and `/b/` | the app's own files, so it can show the log-in screen; the built app holds no project |
 
 A route added to `ROUTES` is closed unless it is added to `OPEN`. `serve.py routes` prints the table, and
-`tests/test_login.py` and `app/e2e-live/session.spec.ts` walk it and fail on a route outside `OPEN` that answers
+`tests/test_login.py` walks it and fails on a route outside `OPEN` that answers
 without a session. A request that changes anything, any method but GET and HEAD, is refused with 403 unless its
 `Origin` is the address it was sent to, behind the proxy the public origin with its scheme, host and port, so another
 site cannot post to the API in a logged-in browser, or log it in.

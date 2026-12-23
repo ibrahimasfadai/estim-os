@@ -74,15 +74,15 @@ export async function read(page: Page): Promise<string> {
 
 /** page is logged in as the estimator, and every page of the test runs under the live site's script policy. */
 export const test = base.extend({
-  context: async ({ context }, use) => {
+  context: async ({ context }, run) => {
     const refused: string[] = []
     context.on('console', (m) => { if (m.text().includes('Content Security Policy')) refused.push(m.text()) })
-    await use(context)
+    await run(context)
     expect(refused, 'what the browser refused under the policy').toEqual([])
   },
-  page: async ({ page, baseURL }, use) => {
+  page: async ({ page, baseURL }, run) => {
     const r = await page.request.post('/api/login', { data: { email: EMAIL, password: PASSWORD }, headers: { Origin: baseURL! } })
     expect(r.status()).toBe(200)
-    await use(page)
+    await run(page)
   },
 })

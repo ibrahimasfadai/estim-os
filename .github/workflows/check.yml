@@ -55,7 +55,7 @@ jobs:
         working-directory: app
       - run: bun run validate
         working-directory: app
-      - run: bun run e2e:live
+      - run: bun run e2e
         working-directory: app
   faults:
     if: github.event_name == 'pull_request'    # its list is for whoever reviews the pull request

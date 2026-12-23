@@ -6,9 +6,8 @@ Google grants the machine's identity a role in its own project. An error is {"er
 with the code in its message, as Google's documentation shows. Email enumeration protection is on unless turned off:
 then a wrong email and a wrong password get answers of their own, and a reset for an email with no account is refused
 EMAIL_NOT_FOUND, and for a blocked one USER_DISABLED. The project ids, keys and token are invented. tests/ and
-./dev drive it in Python, and app/e2e-live over HTTP:
+./dev drive it in Python, and app/e2e over HTTP:
 
-    .venv/bin/python -I tests/standin_identity.py <port>
     POST /standin {"add": {"email": e, "password": p}}      the owner adds a person in Google's console
     POST /standin {"add": {"email": e, "password": p, "emailVerified": true}}   returns localId for the fixture
     POST /standin {"block": e} | {"unblock": e} | {"delete": e}
@@ -250,9 +249,3 @@ class Identity:
     def close(self):
         self.srv.shutdown()
         self.srv.server_close()
-
-
-if __name__ == "__main__":
-    identity = Identity(port=int(sys.argv[1]))
-    print(f"stand-in Google log-in service on {identity.url}", flush=True)
-    threading.Event().wait()

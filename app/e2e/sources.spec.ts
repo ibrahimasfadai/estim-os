@@ -26,6 +26,9 @@ test('a post\'s source is the page it is quoted from with the words marked, in a
   await marked(page, 'Utebelysning, sida 1', 23.5)
   await expect(note).toHaveText('Skannad, svårläst · tolkad ur bilden')
   await picture(page, 'source-scan')
+  // a section shows the lines of all its posts on the page, each tagged with its number
+  await page.goto(`${READ}/moment?sel=s:1`)
+  await expect(page.getByTestId('source-page').locator('[data-focus="true"]').filter({ hasText: /^1\.\d$/ })).toHaveCount(2)
 })
 
 test('the drawing opens with a ring around each lamp counted, and leads back to the post', async ({ page }) => {
@@ -69,6 +72,11 @@ test('Leveranskrav says which posts hold a requirement and why another has none,
   await aside.click()
   await expect(page.getByTestId('kallpanel')).toContainText('Byggentreprenören ordnar byggströmmen.')
   await picture(page, 'krav')
+  // the Källpanel stays closed until something is picked, such as a post that holds a requirement
+  await page.getByRole('button', { name: 'Dölj källpanelen' }).click()
+  await expect(page.getByTestId('kallpanel')).toHaveCount(0)
+  await own.getByRole('button', { name: '1.3 Dosor för laddplatser' }).click()
+  await expect(page.getByTestId('kallpanel')).toContainText('Post 1.3')
   await own.getByRole('button', { name: 'Beskr s. 2' }).click()
   await expect(page).toHaveURL(/\/underlag\?doc=D1&page=2/)
   await expect(page.getByTestId('ul-view').locator('[data-focus="true"]')).toBeInViewport()

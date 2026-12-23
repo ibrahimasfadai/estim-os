@@ -458,7 +458,7 @@ def excel(result: dict, docs: list, who: str | None = None) -> bytes:
                          [p["nr"], p["name"], p["q"], p["unit"], p["t"], p["h"], sources(p),
                           level(p)] for p in result["posts"] if p["included"]))
     units = [p["unit"] for p in result["posts"] if p.get("outside") or not p["unit"]]
-    outside = f"{len(units)} post{'er' if len(units) > 1 else ''} utanför totalen"
+    outside = f"{len(units)} post{'er' if len(units) > 1 else ''} utanför kalkylen"
     estimate.append(["Totalt", result["name"], None, None, None, result["hours"], None if all(units) else outside])
     for cell in estimate[estimate.max_row]:
         cell.font = Font(bold=True)

@@ -36,7 +36,7 @@ export function fmtH1(n: number): string {
   return fmtNum(r, 1)
 }
 /** The flag for the posts outside the total, in the Timmar card and under Inte i underlaget (map §8.2, §8.4). */
-export const outsideText = (n: number, h: number) => `+ ${plural(n, 'post', 'poster')} utanför totalen` + (h > 0 ? `, ≈ ${fmtH1(h)} h enligt schablon` : '')
+export const outsideText = (n: number, h: number) => `+ ${plural(n, 'post', 'poster')} utanför kalkylen` + (h > 0 ? `, ≈ ${fmtH1(h)} h enligt schablon` : '')
 export const FLAG: CSSProperties = { display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13.5, minHeight: 30, textAlign: 'left' }
 /** The flag at a total. It opens the first of the posts. */
 export function OutsideFlag() {

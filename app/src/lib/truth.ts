@@ -74,9 +74,9 @@ export const unknownQty = (c: Pick<PostCalc, 'q' | 'lvl'>) => c.q == null || c.l
 export const hasCalc = (b: Pick<ProjectBundle, 'posts'>) => b.posts.some((p) => !p.outside && p.lvl !== 'EXT')
 /** A post estim could not count: only such a post has no unit. The tender may well give its quantity. */
 export const uncountedPost = (p: Pick<Post, 'unit'>) => !p.unit
-/** "4 poster utanför totalen", options too, for a result with posts estim could not count. Empty for any other. */
+/** "4 poster utanför kalkylen", options too, for a result with posts estim could not count. Empty for any other. */
 export const partialText = (b: Pick<ProjectBundle, 'posts'>) =>
-  b.posts.some(uncountedPost) ? `${plural(b.posts.filter((p) => p.outside || uncountedPost(p)).length, 'post', 'poster')} utanför totalen` : ''
+  b.posts.some(uncountedPost) ? `${plural(b.posts.filter((p) => p.outside || uncountedPost(p)).length, 'post', 'poster')} utanför kalkylen` : ''
 /** Every post of the moment that could count has an unknown quantity, or estim could not count the moment, so it
  * shows "–", not "0 h". */
 export function sectionUnknown(ps: Pick<Post, 'nr' | 'outside' | 'lvl' | 'unit'>[], calc: CalcResult): boolean {

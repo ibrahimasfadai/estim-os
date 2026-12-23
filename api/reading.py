@@ -154,7 +154,7 @@ def failure(run: Path) -> dict:
         return {"reason": "record"}
     log = events(run)
     if log and log[-1].get("outcome") == "done":
-        return {"reason": "record"}  # The reader finished but its result did not replay.
+        return {"reason": "record"}  # The reader finished but its files are not the ones its report names.
     failed = next((e for e in log if e["event"] == "fail"), log[-1] if log else {})
     step = failed.get("step")
     start = next((e for e in log if e["step"] == step and e["event"] == "start"), {})

@@ -450,12 +450,12 @@ def _notes(page, frame: _Frame):
     return out
 
 
-def workers() -> Executor:
-    """The worker processes that read and draw the pages of PDFs: one per processor thread of this machine, or
-    ESTIM_INTAKE_WORKERS for a measurement. Each starts as a new process, as on macOS, so the Linux server runs the
-    same way; each opens a PDF itself, as pdfium is not safe on threads. One worker is the process that asks for a
+def workers(count: int | None = None) -> Executor:
+    """The worker processes that read and draw the pages of PDFs: count, else ESTIM_INTAKE_WORKERS for a measurement,
+    else one per processor thread of this machine. Each starts as a new process, as on macOS, so the Linux server runs
+    the same way; each opens a PDF itself, as pdfium is not safe on threads. One worker is the process that asks for a
     result. Leaving the pool waits for what its worker processes were handed."""
-    count = int(os.environ.get("ESTIM_INTAKE_WORKERS") or os.cpu_count() or 1)
+    count = count or int(os.environ.get("ESTIM_INTAKE_WORKERS") or os.cpu_count() or 1)
     if count == 1:
         return _Here()
     return ProcessPoolExecutor(count, multiprocessing.get_context("spawn"), _worker, (os.getpid(),))

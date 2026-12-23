@@ -25,6 +25,7 @@ from api.objects import Objects
 from api.reading import Refused
 
 METADATA = "http://metadata.google.internal"
+LOG = "log.txt"  # In a delivery's scratch: what the supervisor puts in the machine's log. No tender text.
 IDLE = 3
 IDLE_EXIT = 42  # Reserved for the host wrapper, never a delivery status.
 
@@ -124,8 +125,9 @@ def consume(url, local):
         # Only the disposable delivery exits. The supervisor cleans its scratch and the gateway owns any late bill.
         attempt = worker.Attempt(db, *row, on_lease_loss=os._exit)
         try:
-            worker.deliver(attempt, partial(parts.fetch, attempt), Path(tempfile.gettempdir()),
-                           partial(run_reader, limit=cap), private.Connection(channel, attempt))
+            root = Path(tempfile.gettempdir())
+            worker.deliver(attempt, partial(parts.fetch, attempt), root,
+                           partial(run_reader, limit=cap, log=root / LOG), private.Connection(channel, attempt))
         except OSError as error:
             if error.errno not in SCRATCH_LIMITS:
                 raise
@@ -161,10 +163,9 @@ def supervise(url, local, once):
             "PARTS_TOKEN", "AI_GATEWAY_TOKEN", "MANAGED_LIMIT_USD", "PARTS_URL", "AI_GATEWAY_URL", "LOCAL_CLOUD",
             "ESTIM_FIRST_WAIT")
     env = {k: os.environ[k] for k in keys if k in os.environ}
-    env["ESTIM_INTAKE_WORKERS"] = "1"
     while True:
         with tempfile.TemporaryDirectory(prefix="estim-") as root:
-            env.update(TMPDIR=root, ESTIM_DATA=root, HOME=root)
+            env.update(TMPDIR=root, HOME=root)
             with subprocess.Popen([sys.executable, "-I", __file__, "delivery"], env=env, cwd=root,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as child:
                 try:
@@ -174,6 +175,8 @@ def supervise(url, local, once):
                 finally:
                     if child.poll() is None:
                         child.kill()
+            if (log := Path(root, LOG)).is_file():
+                print(log.read_text(), end="", file=sys.stderr, flush=True)
         if code not in (0, IDLE):
             if once:
                 raise SystemExit("delivery interrupted, lease recovery required")
@@ -214,8 +217,7 @@ def main():
             or (not local and not host.startswith(f"/cloudsql/{required('GOOGLE_CLOUD_PROJECT')}:europe-north1:"))):
         raise SystemExit("private database socket required")
     if args.role == "delivery":
-        if (os.getenv("ESTIM_INTAKE_WORKERS") != "1" or Path(tempfile.gettempdir()).resolve() != Path.cwd()
-                or os.getenv("ESTIM_DATA") != os.getenv("TMPDIR")):
+        if Path(tempfile.gettempdir()).resolve() != Path.cwd():
             raise SystemExit("use the consumer supervisor")
         signal.alarm(1800)
         raise SystemExit(consume(url, local))

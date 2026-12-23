@@ -182,8 +182,14 @@ def test_a_person_of_no_firm_or_whose_email_is_not_verified_is_refused_and_told_
     google.account(EMAIL)["emailVerified"] = False
     assert log_in(browser(server), EMAIL, password) == NO_FIRM
     google.account(EMAIL)["emailVerified"] = True
-    assert log_in(browser(server), EMAIL, password)[0] == 200
-    owner.execute("DELETE FROM memberships")                                # the person has left the firm
+    a, b = browser(server), browser(server)
+    assert a.login(EMAIL, password) == 200
+    company, person = owner.execute("SELECT firm, person FROM memberships").fetchone()
+    enrol(owner, google, company, "prova")                                  # a colleague, who stays in the firm
+    with owner.transaction():                                               # the person leaves it
+        owner.execute("DELETE FROM memberships WHERE person = %s", (person,))
+        assert b.login(EMAIL, password) == 200                              # and logs in before that is committed
+    assert a("GET", "/api/me")[0] == b("GET", "/api/me")[0] == 401
     assert log_in(browser(server), EMAIL, password) == NO_FIRM
 
 
@@ -220,12 +226,14 @@ def test_a_password_and_google_s_tokens_and_key_are_never_stored_or_logged_and_t
         assert secret and secret not in log.out + log.err and secret not in stored
 
 
-def test_a_blocked_person_is_out_within_a_minute_and_kept_out(server, google, later, a, password, slug):
+def test_a_blocked_person_is_out_within_a_minute_and_kept_out(server, owner, google, later, a, password, slug):
+    _, stranger = member(owner, google, a.port, firm(owner), "prova")
     b = browser(server)
     assert b.login(EMAIL, password) == 200
     google.set({"block": EMAIL})
     assert a("GET", "/api/me")[0] == 200                                    # Google confirmed it under a minute ago
     later(identity.RECHECK)
+    assert stranger("GET", "/api/me")[0] == 200                             # Google's yes to one is a yes to no other
     assert a("GET", "/api/projects")[0] == 401 and b("GET", f"/b/{slug}/pages/D1-1.webp")[0] == 401
     assert a("GET", "/api/me")[0] == 401
     assert log_in(browser(server), EMAIL, password) == (403, b'{"error": "this account is blocked"}')
@@ -340,14 +348,16 @@ def test_a_session_ends_at_log_out_at_the_browser_s_next_log_in_and_at_its_end(s
 
 def test_when_google_does_not_answer_a_log_in_says_so_and_never_wrong_password_and_is_not_counted(
         server, google, password):
-    google.set({"outage": True})
     guess = browser(server)
+    assert [guess.login(EMAIL, fresh()) for _ in range(4)] == [401] * 4
+    google.set({"outage": True})
     for said in [password, fresh()] * 4:
         assert log_in(guess, EMAIL, said) == NO_ANSWER
         assert reset(guess, EMAIL) == NO_ANSWER
     assert guess("GET", "/api/me")[0] == 401
     google.set({"outage": False})
-    assert guess.login(EMAIL, password) == 200 and reset(guess, EMAIL)[0] == 202
+    assert [guess.login(EMAIL, said) for said in (fresh(), password)] == [401, 429]    # the fifth in a row
+    assert reset(guess, EMAIL)[0] == 202
 
 
 def test_the_answer_of_another_project_or_one_the_server_may_not_ask_is_refused(server, owner, google, password, capfd):
@@ -523,11 +533,11 @@ def test_the_sixth_wrong_password_in_a_row_is_refused_unasked_for_a_quarter_of_a
     assert guess("x" * 243 + "@example.com", fresh()) == (400, b'{"error": "an email has at most 254 characters"}')
 
 
-def test_a_right_password_starts_the_count_again(server, password):
+def test_a_right_password_starts_the_email_s_count_again_and_not_the_address_s(server, password):
     guess = browser(server)
-    for _ in range(3):
+    for said in [200] * 4 + [429]:                                          # after twenty wrong ones
         assert [guess.login(EMAIL, fresh()) for _ in range(4)] == [401] * 4
-        assert guess.login(EMAIL, password) == 200
+        assert guess.login(EMAIL, password) == said
 
 
 def test_google_holding_back_tries_is_said_as_ours_at_a_log_in_and_not_at_a_reset(server, google, password):

@@ -190,9 +190,9 @@ def test_five_wrong_passwords_stop_that_email_from_that_address_only(port, owner
     assert [wrong(port, HERE) for _ in range(4)] == [401] * 4
     assert browser(port, THERE).login(EMAIL, password) == 200                 # the owner, from where they are
     assert wrong(port, HERE) == 401
-    assert browser(port, HERE).login(EMAIL, password) == 429
-    assert browser(port, THERE).login(EMAIL, password) == 200
     assert browser(port, HERE).login(OTHER, other) == 200                  # the address, to another account
+    assert browser(port, HERE).login(EMAIL, password) == 429               # which that log-in does not free
+    assert browser(port, THERE).login(EMAIL, password) == 200
 
 
 def test_an_ipv6_line_that_takes_a_new_address_for_every_try_is_counted_as_its_64(port, password):

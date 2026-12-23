@@ -24,10 +24,10 @@ test('the estimate says how many hours, which quantities the tender does not giv
   await expect(page.getByTestId('kallpanel')).toContainText('Saknar mängd')
   await picture(page, 'moment')
   await page.goto(`${READ}/moment?mangd=antagen`)
-  await expect(page.getByTestId(/^post-/)).toHaveCount(1)
-  await expect(page.getByTestId('mo-set')).toContainText('Inte i underlaget · 1 post')
+  await expect(page.getByTestId(/^post-\d/)).toHaveCount(2)
+  await expect(page.getByTestId('mo-set')).toContainText('Inte i underlaget · 2 poster')
   await page.getByRole('button', { name: 'Visa alla' }).click()
-  await expect(page.getByTestId(/^post-/)).toHaveCount(6)
+  await expect(page.getByTestId(/^post-\d/)).toHaveCount(6)
 
   await page.getByTestId('ptab-inkop').click()
   await expect(page.getByTestId('inkop-list')).toContainText('4 produkter')

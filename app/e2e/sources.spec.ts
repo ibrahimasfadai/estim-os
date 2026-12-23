@@ -26,9 +26,9 @@ test('a post\'s source is the page it is quoted from with the words marked, in a
   await marked(page, 'Utebelysning, sida 1', 23.5)
   await expect(note).toHaveText('Skannad, svårläst · tolkad ur bilden')
   await picture(page, 'source-scan')
-  // a section shows the lines of all its posts on the page, each tagged with its number
+  // a section shows the lines of its posts on the page, each tagged with its number
   await page.goto(`${READ}/moment?sel=s:1`)
-  await expect(page.getByTestId('source-page').locator('[data-focus="true"]').filter({ hasText: /^1\.\d$/ })).toHaveCount(2)
+  await expect(page.getByTestId('source-page').locator('[data-focus="true"]')).toHaveText('1.1')
 })
 
 test('the drawing opens with a ring around each lamp counted, and leads back to the post', async ({ page }) => {

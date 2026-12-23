@@ -43,6 +43,9 @@ test('a colleague opens the tender only once they are on it, and one who may onl
   await expect(theirs.getByRole('button', { name: 'Ändra status' })).toHaveCount(0)
   await expect(theirs.getByTestId('export-btn')).toHaveCount(0)
   await picture(theirs, 'viewer')
+  await theirs.goto('/projekt')
+  await expect(theirs.getByTestId(/^list-row-/)).toHaveCount(1)
+  await expect(theirs.getByTestId(/^delete-/)).toHaveCount(0)
 })
 
 test('two estimators on one tender: the first change stands, and a colleague downloads what the owner approved and nothing later', async ({ page, browser }) => {

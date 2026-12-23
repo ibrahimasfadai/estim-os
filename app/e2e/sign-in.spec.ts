@@ -50,3 +50,14 @@ test('a project\'s address asks for the log-in and leads back to it, and nothing
   await expect(page).toHaveURL(/\/logga-in\?till=/)
   await expect(rows).toHaveCount(0)
 })
+
+test('the app\'s own files, which anyone gets without logging in, hold no project', async ({ request }) => {
+  const files = new Set(['/'])
+  for (const file of files) {
+    const text = await (await request.get(file)).text()
+    // a result in a script would come with the time it was read
+    expect(text, file).not.toMatch(/addedAt["']?:\s*["'`]\d{4}-/)
+    for (const [name] of text.matchAll(/[\w.-]+-[\w-]{8}\.js/g)) files.add(`/assets/${name}`)
+  }
+  expect(files.size).toBeGreaterThan(2)   // the page, its script and the one that writes Excel files
+})

@@ -4,7 +4,7 @@
 
 The app's own origin serves the API, `api/serve.py` at the repository root. The app lists and opens its projects, to a
 person logged in with an account in Google's console. The built app holds the app and no project, since `serve.py` gives
-its files to anyone. In a deploy `serve.py` serves the built app (`--app dist`); in
+its files to anyone; `e2e/sign-in.spec.ts` checks it. In a deploy `serve.py` serves the built app (`--app dist`); in
 development vite sends `/api` and `/b` to the address in `ESTIM_API`, as `./dev` does:
 
 ```

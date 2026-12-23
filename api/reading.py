@@ -289,9 +289,11 @@ def _text(s) -> bool:
 
 
 def _citation(ref: dict, docs: set[str]) -> bool:
+    """A quote with its lines, or a whole sheet that things were counted on, which has neither."""
     return (set(ref) == {"d", "name", "p", "line", "endLine", "q", "ar", "ocr", "boxes"}
-            and ref["d"] in docs and _text(ref["name"]) and _text(ref["q"])
-            and all(type(ref[k]) is int and ref[k] > 0 for k in ("p", "line", "endLine"))
+            and ref["d"] in docs and _text(ref["name"]) and type(ref["p"]) is int and ref["p"] > 0
+            and ([ref["q"], ref["line"], ref["endLine"]] == ["", 0, 0]
+                 or (_text(ref["q"]) and all(type(ref[k]) is int and ref[k] > 0 for k in ("line", "endLine"))))
             and ref["line"] <= ref["endLine"] and isinstance(ref["ocr"], bool)
             and _number(ref["ar"]) and ref["ar"] > 0 and isinstance(ref["boxes"], list) and bool(ref["boxes"])
             and all(isinstance(b, list) and len(b) == 4 and all(map(_number, b)) for b in ref["boxes"]))

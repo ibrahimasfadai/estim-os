@@ -508,7 +508,7 @@ def result(run: Path, data: dict, draft: dict, created: str) -> tuple[dict, dict
     if audit is None:
         bundle, checked, guided = build(*inputs)
     else:
-        from pipeline import calculations
+        from pipeline import calculations, drawings
         from pipeline.closing import review_assumptions, review_quality
         from pipeline.integrated import dispositions
 
@@ -529,6 +529,9 @@ def result(run: Path, data: dict, draft: dict, created: str) -> tuple[dict, dict
         checked["integrated"] = {**audit, **dispositions(bundle, quality=quality)}
         if quality:
             bundle["qualityReview"] = quality_review(bundle, checked["integrated"])
+            scope = draft.get("pages", {}).get("sections", {})     # a reading that gave up its plan has none
+            if counted := drawings.table(bundle, data, index, overlap, lines, scope):
+                bundle["tables"].append(counted)
     return {"b/labels.json": index,     # code's label index: the app draws a count's marks from it
             "b/overlaps.json": overlap,     # and counts a shared place once
             "b/guides.json": guided,     # the counts and posts the app shows as "ca", with the tender's line

@@ -253,11 +253,16 @@ def final_sources(run: Path, bundle: dict) -> dict:
             for item in node:
                 visit(item)
         elif isinstance(node, dict):
-            if {"d", "p", "q"} <= node.keys():
-                source = _source(run, attempt, node)
+            if {"d", "p"} <= node.keys():
+                if "q" in node:
+                    source = _source(run, attempt, node)
+                else:     # a sheet of a count (drawings.py) has no quote, and the estimator opens it like any other
+                    name, ar, ocr, _ = _sources(run, attempt)[0][node["d"], node["p"]]
+                    source = {"d": node["d"], "name": name, "p": node["p"], "line": 0, "endLine": 0, "q": "",
+                              "boxes": [[0, 0, 100, 100]], "ar": ar, "ocr": ocr}
                 if not source:
                     raise ValueError("unlocated final citation")
-                sources[tuple(node[k] for k in ("d", "p", "line", "endLine", "q"))] = source
+                sources[tuple(node.get(k) for k in ("d", "p", "line", "endLine", "q"))] = source
                 name = f"{source['d']}-{source['p']}.webp"
                 if name not in pages:
                     pages[name] = hashlib.sha256((run / "b/pages" / name).read_bytes()).hexdigest()

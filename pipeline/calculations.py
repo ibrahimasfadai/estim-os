@@ -100,6 +100,15 @@ def _work(part: dict) -> tuple:
     return (*identity, _location_key(part["location"]))
 
 
+def one_number(post: dict, parts: list, routes: list) -> bool:
+    """The reading marks the quantity as stated and nothing is added to it. Each count linked to the post holds that
+    number, at most one is a part, and none that the plan gave the post is left out."""
+    roles = [p["role"] for p in parts]
+    planned = {route["index"] for route in routes if post["nr"] in route["posts"]}
+    return (post["lvl"] == "B" and set(roles) <= {"add", "check"} and roles.count("add") <= 1
+            and all(p["n"] == post["q"] for p in parts) and planned <= {p["index"] for p in parts})
+
+
 def review(posts, tallies, rows, lines, index, dup, routes) -> dict:
     """After quote placement and individual count checks, before grading posts and adding up hours."""
     grouped = {nr for t in tallies if "part" in t for nr in t["posts"]}

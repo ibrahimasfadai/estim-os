@@ -18,7 +18,6 @@ import re
 import sys
 from collections.abc import Callable
 from contextlib import ExitStack
-from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -427,11 +426,7 @@ class Handler(BaseHTTPRequestHandler):
             run, bundle, _, _ = review.delivered(self.store.db, slug)
             return self.send(200, json.dumps(bundle, ensure_ascii=False).encode(), headers=[("X-Run-Id", run)])
         if run := self.pinned(slug):
-            if isinstance(self.store, Tenders) and self.store.imported:
-                bundle = self.store.asset(slug, run, "bundle.json")
-            else:
-                bundle = (self.store.runs / slug / run / "bundle.json").read_bytes()
-            self.send(200, bundle, headers=[("X-Run-Id", run)])
+            self.send(200, (self.store.runs / slug / run / "bundle.json").read_bytes(), headers=[("X-Run-Id", run)])
 
     def private(self) -> Tenders:
         if not isinstance(self.store, Tenders):
@@ -469,12 +464,6 @@ class Handler(BaseHTTPRequestHandler):
     def status(self, slug: str, run_id: str):
         if isinstance(self.store, Tenders) and self.submission:
             return self.reply(200, uploads.job(self.store.db, slug, run_id))
-        if isinstance(self.store, Tenders) and self.store.imported:
-            if run_id != self.store.pinned(slug):
-                raise reading.Refused(404, "no such run")
-            status = json.loads(self.store.asset(slug, run_id, "status.json"))
-            status["now"] = datetime.now(UTC).isoformat(timespec="milliseconds")
-            return self.reply(200, status)
         if run := self.run(slug, run_id):
             stamp = reading.attempt(run)
             status = reading.status(run)
@@ -535,8 +524,6 @@ class Handler(BaseHTTPRequestHandler):
 
     def labels(self, slug: str):
         if run := self.pinned(slug):
-            if isinstance(self.store, Tenders) and self.store.imported:
-                return self.send(200, self.store.asset(slug, run, "b/labels.json"))
             self.reply(200, label_index(self.store.runs / slug / run))
 
     def state(self, slug: str):
@@ -547,8 +534,7 @@ class Handler(BaseHTTPRequestHandler):
     def add(self, slug: str):
         if isinstance(self.store, Tenders) and self.submission:
             raise NoAccess
-        if not (isinstance(self.store, Tenders) and self.store.imported) and not reading.taken(
-                self.server.projects, self.store.runs, slug):
+        if not reading.taken(self.server.projects, self.store.runs, slug):
             return self.reply(410, {"error": f"no project {slug}"})
         if not (run := self.pinned(slug)):
             return
@@ -581,11 +567,6 @@ class Handler(BaseHTTPRequestHandler):
         if isinstance(self.store, Tenders) and self.submission:
             return self.delivered(slug, path)
         if run := self.pinned(slug):
-            if isinstance(self.store, Tenders) and self.store.imported:
-                if any(p in ("", ".", "..") or "/" in p or "\\" in p or "\x00" in p for p in path):
-                    raise NoAccess
-                data = self.store.asset(slug, run, "b/" + "/".join(path))
-                return self.send(200, data, mimetypes.guess_type(path[-1])[0] or "application/octet-stream")
             self.file((self.store.runs / slug / run / "b").resolve(), path, None, kept=False)
 
     def delivered(self, slug: str, path: list[str]):

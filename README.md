@@ -15,7 +15,7 @@ estimator's changes. The app shows the result and every source.
 | `eval/` | `scorecard.py`, `label.py`, `compare.py`, `typecheck.py`, `agree.py` (how two readings of one request differ on the list of what the tender asks) |
 | `tests/` | the Python tests, and in `tests/tender` the invented tender `./dev` reads |
 | `setup`, `dev` | the commands below |
-| `deploy/` | Finland's deployment in `deploy/managed/`: its images, infrastructure, deploy script and check; the recovery and archive drills; see Deploy |
+| `deploy/` | Finland's deployment in `deploy/managed/`: its images, infrastructure, deploy script and check; the recovery drills; see Deploy |
 | `tools/as-agent.sh` | runs a command as the agents' GitHub App, see Act as the agent |
 | `tools/dev-gateway.sh` | gives a developer's machine the development AI gateway's address and token, see Commands |
 | `tools/check_post.py`, `tools/plain_text.py`, `.claude/settings.json` | the check before a session posts to GitHub, see Posts to GitHub |
@@ -242,7 +242,7 @@ Finland only by a reviewed apply, which the variable `APPLIED` records; until th
 
 - `deploy/managed/README.md`: the check, what each service keeps, the cost and the login
 - `deploy/managed/reader.md`: the reader, the release and the deploys
-- `deploy/recovery.md` and `deploy/historical-archive.md`: the recovery drills and the store of imported tenders
+- `deploy/recovery.md`: the recovery drills
 
 The AI gateways deploy on their own (`ai_gateway/README.md`, Deploy).
 

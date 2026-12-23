@@ -947,7 +947,7 @@ def test_the_scorecard_does_not_judge_a_run_whose_result_does_not_come_from_its_
     is not judged: --check fails with a line that names the run and the step."""
     out = scorecard(tmp_path, {"brf-test": BASE}, "--check", change=lambda run: change(run, built_from_a_frame(run)))
     assert out.returncode == 1 and cell(out, "run") == "no finished run"
-    assert f"FAIL brf-test: run 20260101-000000 is not judged: {says}. Put its folder back" in out.stdout
+    assert f"FAIL brf-test: run 20260101-000000 is not judged: {says}. Put a newer reading of" in out.stdout
     assert "no finished run in" not in out.stdout
 
 

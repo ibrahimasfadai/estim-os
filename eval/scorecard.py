@@ -702,8 +702,8 @@ def check(jobs: list, counts: dict, built: dict, unlabelled: dict, unjudged: Cou
         slug = job["slug"]
         if why := refused(a.runs, slug):
             failed.add(slug)
-            print(f"FAIL {slug}: {why}. Put its folder back as it was when its result was built, or put a newer "
-                  f"reading of the tender in {a.runs / slug}, then check again.")
+            print(f"FAIL {slug}: {why}. Put a newer reading of the tender in {a.runs / slug}, or put back any record "
+                  "that was changed since, then check again.")
             if slug not in counts:
                 continue
         if slug not in counts:

@@ -1,10 +1,10 @@
 /** The top of the Källpanel: what is selected, its key facts, its sources and what it relates to. */
-import { FIELD_FILL, FLAG_KIND, anbudLists, type KravKey, SET_ASIDE, basisText, byColleague, fieldFill, kindLabel, kravKey, noSourceText, origin, sectionUnknown, sourceLabel, tSource, uncountedPost, unknownQty } from '../../lib/truth'
+import { FLAG_KIND, anbudLists, type KravKey, SET_ASIDE, basisText, byColleague, kindLabel, kravKey, noSourceText, origin, sectionUnknown, sourceLabel, tSource, uncountedPost, unknownQty } from '../../lib/truth'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { FileText, Package } from 'lucide-react'
 import type { Doc, Flag, Post, ProjectBundle, Ref } from '../../types/bundle'
 import type { PostCalc } from '../../types/calc'
-import { anbudField, refsOf, useProject } from '../context'
+import { refsOf, useProject } from '../context'
 import { fmtH, fmtNum, fmtT, plural } from '../../lib/format'
 import { fmtH1, fmtQ, serieOf } from '../tabs/parts/ov-shared'
 import { KR_ST } from '../tabs/parts/kr-status'
@@ -15,8 +15,6 @@ import { NormChip } from '../../ui/NormChip'
 import { StatusGlyph } from '../../ui/StatusGlyph'
 import { LV, type GlyphKind } from '../../ui/level'
 import { SafeImg } from '../../viewers/SafeImg'
-import { useGuides, useLabels, useOverlaps } from '../../viewers/data'
-import { COUNTS, drawingCount, noCountWhy, sheetSum } from '../../lib/marks'
 import { thingsOn } from '../../viewers/pageIndex'
 import { isDrawing, isList } from '../tabs/parts/ul-docs'
 import { MaterialLinks, PurchaseFacts } from './MaterialLinks'
@@ -24,7 +22,7 @@ import { takes } from '../review'
 import { drawn } from '../../lib/drawn'
 import { useOpenInUnderlag } from '../underlag'
 import { toast } from '../../export/download'
-import { Comment, Quantity } from './Quantity'
+import { Quantity } from './Quantity'
 
 export const KRAV_ST: Record<KravKey, string> = { kalkyl: 'Kopplad till kalkylen', utan: 'Ingen egen post', fraga: 'Fråga till beställaren', info: KR_ST.info, ej: KR_ST.ej }
 const CHECK_ST: Record<string, string> = { med: 'Med i kalkylen', saknas: 'Saknas i kalkylen', ingarej: 'Ingår ej enligt underlaget', utanfor: 'Utanför timmar' }
@@ -32,8 +30,7 @@ const CHECK_ST: Record<string, string> = { med: 'Med i kalkylen', saknas: 'Sakna
 export interface CardProps { sel: string | null; shown: Ref | null; onPulse: (on: boolean) => void; sectionRefs: { ref: Ref; n: number }[] }
 
 export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
-  const { id, b, openRef, select, review, doc: docOf } = useProject()
-  const guides = useGuides(id)
+  const { b, openRef, select, doc: docOf } = useProject()
   const short = (d: string) => docOf(d)?.short ?? d
   const pages = (d: string) => docOf(d)?.pages.length ?? 0
   const places = distinctPlaces(refsOf(b, sel))
@@ -64,23 +61,17 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
       }
       case 'c': {
         const ck = b.checklist.find((x) => x.id === a); if (!ck) return null
-        return <CheckCard id={ck.id} chips={chips} />
+        return <Card kind="Poster utan ritning" glyph={ck.state === 'med' ? 'check' : ck.state === 'saknas' ? 'x' : 'ring'} title={ck.label} text={ck.note} chips={chips(ck.refs ?? [])}>
+          <Facts rows={[['Status', CHECK_ST[ck.state]]]} />
+          <PostLinks nrs={ck.posts ?? []} />
+        </Card>
       }
       case 'row': {
         const t = b.tables.find((x) => x.id === a); const r = t?.rows.find((x) => x.id === c); if (!t || !r) return null
         const first = t.cols[0]
-        const why = t.id === COUNTS ? guides?.counts[r.id] : undefined
         return <Card kind={t.title} glyph="ring" title={String(r.cells[first.k] || (t.cols.map((cl) => r.cells[cl.k]).find((v) => v !== undefined && v !== '') ?? ''))} lvl={r.lvl} chips={chips(r.refs ?? [])}>
-          <Facts rows={[...t.cols.slice(1).filter((cl) => r.cells[cl.k] !== undefined && r.cells[cl.k] !== '').map((cl): [string, ReactNode] => [cl.label, typeof r.cells[cl.k] === 'number' ? <span className="num">{why && cl.k === 'n' ? 'ca ' : ''}{fmtNum(r.cells[cl.k] as number, Number.isInteger(r.cells[cl.k]) ? 0 : 1)}</span> : String(r.cells[cl.k])]),
-            ...(why ? [['Vägledande ritning', <Why key="why" refs={[why]} chips={chips} />] as [string, ReactNode]] : [])]} wide />
+          <Facts rows={t.cols.slice(1).filter((cl) => r.cells[cl.k] !== undefined && r.cells[cl.k] !== '').map((cl): [string, ReactNode] => [cl.label, typeof r.cells[cl.k] === 'number' ? <span className="num">{fmtNum(r.cells[cl.k] as number, Number.isInteger(r.cells[cl.k]) ? 0 : 1)}</span> : String(r.cells[cl.k])])} wide />
           <PostLinks nrs={r.posts ?? []} />
-        </Card>
-      }
-      case 'anbf': {
-        const f = anbudField(b, a); if (!f) return null
-        const who = fieldFill(f)
-        return <Card kind="Anbudsformulär" glyph={who === 'tender' ? 'check' : 'ring'} title={f.label} chips={chips(refsOf(b, sel))}>
-          <Facts rows={[['Fylls i', FIELD_FILL[who]], ['Värde', f.kind === 'readonly' ? f.value : undefined]]} />
         </Card>
       }
       case 'prod': {
@@ -97,7 +88,7 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
               {p.data && <span style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-2)', marginTop: 3, lineHeight: 1.45 }}>{p.data}</span>}
             </span>
           </div>
-          <PurchaseFacts p={p} b={b} select={select} checks={!review} />
+          <PurchaseFacts p={p} b={b} />
           <MaterialLinks b={b} item={p} select={select} />
           <PostLinks nrs={p.posts} />
         </Card>
@@ -144,11 +135,10 @@ function Drawn({ nr, count }: { nr: string; count: NonNullable<ReturnType<typeof
 }
 
 function PostCard({ p, chips }: { p: Post; chips: Chips }) {
-  const { id, calc, b, select, review, edits, correct, saved, doc } = useProject()
+  const { calc, b, select, review, edits, correct, saved, doc } = useProject()
   const me = useMe((s) => s.me?.email)
   const colleague = byColleague(review, p.nr, me)
   const qtyRefs = p.qtyRefs ?? []
-  const guide = useGuides(id)?.posts[p.nr]
   const pc = calc.posts[p.nr]
   const lvl = pc?.lvl ?? p.lvl
   // Every source shows in the chip row at the card's foot. Leveranskravet shows up to four text pages, or with none the
@@ -165,27 +155,24 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
   const lost = uncountedPost(p)
   const unknown = !!pc && !lost && unknownQty(pc)
   const formula = postFormula(p, pc)
-  const rel = b.flags.filter((f) => f.posts.includes(p.nr)).map((f) => ({ ...flagTag(b, f), color: 'var(--ink-2)', text: f.title, go: () => select(`f:${f.id}`) }))
-  const asked = rel.filter((x) => x.listed), checks = rel.filter((x) => !x.listed)
+  const asked = b.flags.filter((f) => f.posts.includes(p.nr)).map((f) => ({ ...flagTag(b, f), color: 'var(--ink-2)', text: f.title, go: () => select(`f:${f.id}`) })).filter((x) => x.listed)
   const qtySrc = p.formula ? `Räknas som ${p.formula.label}` : origin(lvl, pc?.q, colleague)?.label ?? LV[lvl].label
   // a changed quantity says what estim had (D61); an assumed one what estim counted with (reference design §19)
   const fx = p.formula?.label ?? (p.q != null ? `${fmtQ(p.q)} ${p.unit}` : null)
   const told = basisText(p, b.tables)
-  const basis = pc?.qOverridden ? (pc.q != null && fx ? `${fmtQ(pc.q)} ${p.unit}. estim räknade ${fx}` : undefined)
+  const basis = pc?.overridden ? (pc.q != null && fx ? `${fmtQ(pc.q)} ${p.unit}. estim räknade ${fx}` : undefined)
     : p.estimate ? `estim har räknat med ${fmtQ(p.estimate.q)} ${p.unit}. ${p.estimate.basis}`
       : lvl === 'A' && fx ? `estim har räknat med ${fx}.${told ? ` ${told}` : ''}` : told
   // an assumed quantity nobody changed is taken as it stands by whoever may change it (reference design §19, Bekräfta):
-  // a post with a Mängd field, and on a private reading a figure the server takes. The figure is what the drawings print
+  // a post with a Mängd field and a figure the server takes. The figure is what the drawings print
   // where the reading's own list of the post bears it out (pipeline/drawings.py)
-  const rp = review?.posts.find((x) => x.nr === p.nr)
+  const rp = review.posts.find((x) => x.nr === p.nr)
   const read = count?.taken ? count.n : undefined
-  const asIs = lvl === 'A' && !pc?.qOverridden && !pct && !p.pctOf && (edits === 'all' || (edits === 'quantity' && !!rp?.included && takes(rp, read ?? rp.q))) ? read ?? pc?.q ?? null : null
+  const asIs = edits && lvl === 'A' && !pc?.overridden && !pct && !p.pctOf && !!rp?.included && takes(rp, read ?? rp.q) ? read ?? pc?.q ?? null : null
   const confirm = (q: number) => {
-    const done = () => toast(`Post ${p.nr} är bekräftad av dig.`)
     correct(p.nr, q)
     // a refused save says so itself (review.ts); a colleague's confirmation that came first is not the person's
-    if (review) void saved().then((r) => { if (r?.posts.find((x) => x.nr === p.nr)?.corrected && !byColleague(r, p.nr, me)) done() })
-    else done()
+    void saved().then((r) => { if (r?.posts.find((x) => x.nr === p.nr)?.corrected && !byColleague(r, p.nr, me)) toast(`Post ${p.nr} är bekräftad av dig.`) })
   }
   // Tiden: time per unit and whether the series factor applies (reference design d.tSrc / d.tBasis)
   const t = pc?.t ?? p.t
@@ -229,11 +216,6 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
             </span>
           )}
         </span></>}
-        {guide && pc?.q != null && !pc.qOverridden && !unknown && <>
-          <span style={{ color: 'var(--ink-2)', lineHeight: '24px' }}>Vägledande ritning</span>
-          <Why refs={guide} chips={chips} />
-        </>}
-        <DrawingCountRows p={p} />
         {hasT && <>
           <span style={{ color: 'var(--ink-2)', lineHeight: '22px' }}>Tiden</span>
           <span data-testid="post-tiden" style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2, lineHeight: 1.45, paddingTop: 2 }}>
@@ -248,16 +230,11 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
       {!pct && p.lvl !== 'EXT' && !(t > 0) && (
         <div style={{ marginTop: 12, borderRadius: 12, boxShadow: 'inset 0 0 0 1px rgba(0,0,0,.06)', overflow: 'hidden', fontSize: 13 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, padding: '10px 12px' }}><span style={{ fontWeight: 500 }}>Tid</span><span style={{ color: 'var(--ink-2)' }}>Ej beräknad</span></div>
-          {/* the time per unit is the field above it, which only a run this browser keeps offers */}
-          {edits === 'all' && <button className="b hov" onClick={() => document.querySelector<HTMLInputElement>(`[data-testid="time-${CSS.escape(p.nr)}"]`)?.focus()} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, width: '100%', padding: '10px 12px', borderTop: '1px solid rgba(0,0,0,.05)', fontSize: 13, textAlign: 'left' }}><span>Lägg till tidsuppskattning</span><span aria-hidden style={{ color: 'var(--arrow)' }}>→</span></button>}
         </div>
       )}
-      {/* a key of its own: with Comment's, React adds another list at each render */}
-      <PostKrav key={`krav-${p.nr}`} nr={p.nr} />
+      <PostKrav key={p.nr} nr={p.nr} />
       {all.length ? <div data-testid="post-refs" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 14 }}>{chips(all)}</div> : !lost && <NoPage />}
-      <Comment key={p.nr} p={p} />
       {asked.length > 0 && <Related items={asked} title="Frågor och risker som rör posten" />}
-      {!review && checks.length > 0 && <Related items={checks} title="Noteringar" />}
     </div>
   )
 }
@@ -290,48 +267,6 @@ function PostKrav({ nr }: { nr: string }) {
       {(all || shown.length < krav.length) && <button className="b num" aria-expanded={all} onClick={() => setAll(!all)} style={{ marginTop: 8, fontSize: 13, textDecoration: 'underline', textUnderlineOffset: 3 }}>{all ? 'Visa färre' : `Visa alla ${krav.length}`}</button>}
     </div>
   )
-}
-
-/** Why a count reads "ca": the pages whose lines say the drawing it was taken from is only a guide. The panel prints
- * no quote (D63). */
-function Why({ refs, chips }: { refs: Ref[]; chips: Chips }) {
-  return <span data-testid="guide-why" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, minWidth: 0 }}>{chips(refs, true)}</span>
-}
-
-/** For a line whose quantity quotes a drawing: each sheet with the labels code counts there and their sum, or why code
- * has no count (noCountWhy), and code's count beside the reading's. A sheet read from the picture is a scan or a sheet
- * whose text a CAD program drew as lines; the manifest's `ocr` does not tell them apart, so both read the same. */
-function DrawingCountRows({ p }: { p: Post }) {
-  const { id, b, m, openRef, doc } = useProject()
-  const labels = useLabels(id)
-  const overlaps = useOverlaps(id)
-  const count = labels && overlaps && drawingCount(p, labels, b.docs, overlaps)
-  if (!count) return null
-  const short = (d: string) => doc(d)?.short ?? d
-  const pages = (d: string) => doc(d)?.pages.length ?? 0
-  const counted = count.sheets.filter((s) => s.labels.length)
-  const code = count.code !== null ? `Koden räknar ${fmtNum(count.code)}`
-    : counted.length ? `Koden räknar ${fmtNum(counted.reduce((n, s) => n + sheetSum(s), 0))} på ${counted.length} av ${count.sheets.length} blad`
-      : 'Koden kunde inte räkna'
-  return <>
-    <span style={{ color: 'var(--ink-2)', lineHeight: '26px' }}>Ritningen</span>
-    <span data-testid="drawing-count" style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
-      {count.sheets.map((s) => (
-        <span key={`${s.d}|${s.p}`} data-testid="drawing-sheet" style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 10px', alignItems: 'center', lineHeight: 1.45 }}>
-          <button className="b" onClick={() => openRef({ d: s.d, p: s.p })} style={chipS(false, true)}>{refLabel({ d: s.d, p: s.p }, short, pages)}</button>
-          {s.labels.length
-            ? <>
-              <span className="num">{s.labels.map((l) => `${l.label} ${fmtNum(l.at.length)}`).join(' + ')} = <span data-testid="sheet-sum">{fmtNum(sheetSum(s))}</span></span>
-              {s.shared && <span data-testid="sheet-shared" style={{ color: 'var(--ink-2)' }}>{fmtNum(s.shared.n)} till står också på {refLabel({ d: s.shared.d, p: s.shared.p }, short, pages)} och räknas där</span>}
-            </>
-            : <span style={{ color: 'var(--ink-2)' }}>Koden kunde inte räkna, {noCountWhy(s, !!m.docs[s.d]?.ocr?.includes(s.p))}</span>}
-        </span>
-      ))}
-      <span data-testid="drawing-total" className="num" style={{ color: count.code !== null && count.code !== p.q ? 'var(--S-fg)' : undefined }}>
-        {code} · läsningen {p.q === null ? 'ingen mängd' : fmtNum(p.q)}
-      </span>
-    </span>
-  </>
 }
 
 function SectionCard({ k, shown, refs, onPulse }: { k: string; shown: Ref | null; refs: { ref: Ref; n: number }[]; onPulse: (on: boolean) => void }) {
@@ -386,16 +321,6 @@ function SectionCard({ k, shown, refs, onPulse }: { k: string; shown: Ref | null
       )}
     </>
   )
-}
-
-function CheckCard({ id, chips }: { id: string; chips: Chips }) {
-  const { b, st } = useProject()
-  const ck = b.checklist.find((x) => x.id === id)!
-  const state = st.checklist[id] ?? ck.state
-  return <Card kind="Poster utan ritning" glyph={state === 'med' ? 'check' : state === 'saknas' ? 'x' : 'ring'} title={ck.label} text={ck.note} chips={chips(ck.refs ?? [])}>
-    <Facts rows={[['Status', CHECK_ST[state]]]} />
-    <PostLinks nrs={ck.posts ?? []} />
-  </Card>
 }
 
 /** Nothing chosen, also while a page opened from Underlag shows below: its boxes choose a post. */

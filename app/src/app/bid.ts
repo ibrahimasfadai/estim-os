@@ -1,4 +1,4 @@
-// A tender's bid status in private mode, as the API keeps it (api/schema.sql, bid_status), and what the list, the
+// A tender's bid status, as the API keeps it (api/schema.sql, bid_status), and what the list, the
 // project header and the sidebar say of it: the statuses of map §Shared vocabulary, §3, §7.2 and §7.3, and for a
 // tender being read decision D18's words, which put the reading under Nästa steg and the bid status in the status place.
 import { api } from '../projects'

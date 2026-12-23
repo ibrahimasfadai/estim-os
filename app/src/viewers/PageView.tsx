@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Minus, Plus } from 'lucide-react'
 import type { Doc, ProjectId, Rect } from '../types/bundle'
-import { api, asset, privateSession } from '../projects'
+import { api, asset } from '../projects'
 import { SafeImg } from './SafeImg'
 
 /** mark: a ring around a thing that code counted on a drawing. */
@@ -34,17 +34,11 @@ const ZMIN = 0.6, ZMAX = 4
 // where the focused box lands: this far below the top and from the left of the viewer
 const TOP = 90, LEFT = 60
 
-export function PageView({ id, doc, p, ...props }: PageProps & { id: ProjectId; doc: Doc }) {
-  const src = usePage(asset.page(id, doc.id, p))
-  return <PageImage {...props} doc={doc} p={p} src={src} summary={doc.pages[p - 1]?.summary} />
-}
-
-/** A page's address. In a private session an <img> cannot send the tab's header, so the page is fetched into the tab;
- * until it is in, and when it is missing or refused, the page is the white sheet with its boxes (D62). */
+/** A page's address. An <img> cannot send the tab's header, so the page is fetched into the tab; until it is in, and
+ * when it is missing or refused, the page is the white sheet with its boxes (D62). */
 export function usePage(url: string): string {
   const [object, setObject] = useState('')
   useEffect(() => {
-    if (!privateSession()) return
     const controller = new AbortController()
     let made = ''
     void api(url, { signal: controller.signal }, null).then(async (r) => {
@@ -54,13 +48,14 @@ export function usePage(url: string): string {
     }).catch(() => {})
     return () => { controller.abort(); if (made) URL.revokeObjectURL(made); setObject('') }
   }, [url])
-  return privateSession() ? object : url
+  return object
 }
 
-/** A cited page can be shown before a bundle exists. */
-export function PageImage({ summary, onError, header, nav, tail, note, defaultZoom, ...sheet }: PageProps & { src: string; summary?: string; onError?: () => void }) {
+export function PageView({ id, doc, p, header, nav, tail, note, defaultZoom, ...sheet }: PageProps & { id: ProjectId; doc: Doc }) {
+  const src = usePage(asset.page(id, doc.id, p))
+  const summary = doc.pages[p - 1]?.summary
   const [zoom, setZoom] = useState(defaultZoom)
-  useEffect(() => setZoom(defaultZoom), [sheet.doc.id, defaultZoom])
+  useEffect(() => setZoom(defaultZoom), [doc.id, defaultZoom])
   const zl = `${Math.round(zoom * 100)} %`
 
   return (
@@ -76,7 +71,7 @@ export function PageImage({ summary, onError, header, nav, tail, note, defaultZo
         </span>
       </div>
       {note && <div data-testid="source-note" style={noteS}>{note}</div>}
-      <PageSheet {...sheet} onError={onError} zoom={zoom} />
+      <PageSheet {...sheet} doc={doc} p={p} src={src} zoom={zoom} />
       {summary && (
         <div style={{ flex: 'none', padding: '10px 12px', borderTop: '1px solid var(--row)', fontSize: 12, color: 'var(--ink-2)' }} className="ell" title={summary}>{summary}</div>
       )}
@@ -86,7 +81,7 @@ export function PageImage({ summary, onError, header, nav, tail, note, defaultZo
 
 /** The page on its dotted ground at a zoom, with its boxes, scrolled so the focused box, or else the first, sits near the
  * top left with the sheet around it. */
-export function PageSheet({ src, onError, doc, p, ar, boxes, focusKey, pulse, zoom }: SheetProps & { src: string; onError?: () => void }) {
+export function PageSheet({ src, doc, p, ar, boxes, focusKey, pulse, zoom }: SheetProps & { src: string }) {
   const scroll = useRef<HTMLDivElement>(null)
   const [cw, setCw] = useState(0)
 
@@ -119,7 +114,7 @@ export function PageSheet({ src, onError, doc, p, ar, boxes, focusKey, pulse, zo
   return (
     <div ref={scroll} data-testid="source-page" className={pulse ? 'kp-pulse' : undefined} style={scrollStyle}>
       <div style={{ position: 'relative', margin: '0 auto', background: '#fff', borderRadius: 4, boxShadow: 'var(--sh-page)', width, aspectRatio: `${1 / (ar || 1.414)}` }} aria-label={`${doc.name}, sida ${p}`}>
-        {src && <SafeImg key={src} src={src} onError={onError} eager style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', display: 'block', borderRadius: 4 }} />}
+        {src && <SafeImg key={src} src={src} eager style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', display: 'block', borderRadius: 4 }} />}
         {boxes.map((bx, i) => <Box key={i} bx={bx} pulse={!!pulse} />)}
       </div>
     </div>

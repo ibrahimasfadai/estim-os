@@ -1,113 +1,31 @@
-/**
- * Only layout preferences persist. Project state belongs to this tab.
- * Other agents use these selectors/actions; they do not add top-level keys without U2.
- */
+/** The projects in the list, and the layout this browser remembers. */
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import type { CheckItem, ProjectId } from '../types/bundle'
-import { privateSession } from '../projects'
-import { record, type Synced } from './sync'
-import { useMe } from '../app/me'
-import { useReadings } from '../app/readings'
-import { toast } from '../export/download'
-
-export interface ProjState {
-  overrides: Record<string, { q?: number; t?: number }>   // per post nr (t = rate for % posts)
-  settings: Record<string, number>                         // setting id -> value
-  reviewed: Record<string, string>                         // section key -> ISO time
-  pageReviewed: Record<string, string>                     // "doc:page" -> ISO time
-  anbud: Record<string, string>                            // anbud field id -> typed value
-  checklist: Record<string, CheckItem['state']>
-  signoff?: Record<string, Signoff>                        // krav id -> the estimator's answer on that requirement row
-  notes?: Record<string, string>                           // post nr -> the estimator's comment on the post
-  ex?: { xl?: boolean; csv?: boolean } // Integration: what this browser downloaded
-  by?: Partial<Record<string, Record<string, string>>>    // field -> key -> email of who set it last
-}
-/** "Stämmer": the lines that take the row cover it. "Stämmer inte": they do not, and text says what is missing. */
-export type Signoff = { ok: true } | { ok: false; text: string }
-export const emptyProj = (): ProjState => ({ overrides: {}, settings: {}, reviewed: {}, pageReviewed: {}, anbud: {}, checklist: {}, signoff: {}, notes: {} })
+import type { ProjectId } from '../types/bundle'
 
 interface Store {
   added: ProjectId[]                 // projects in the list, newest first
-  proj: Partial<Record<ProjectId, ProjState>>
   ui: { sidebarCollapsed: boolean; panel: 'closed' | 'open' | 'wide'; split: number } // split 0: SPLIT_DEFAULT
   removeProject(id: ProjectId): void
-  patch(id: ProjectId, fn: (s: ProjState) => void): void
-  /** The synced fields, and who set them, as the backend has them; ex stays as it is here. Sends nothing. */
-  setServer(id: ProjectId, st: Pick<ProjState, Synced | 'by'>): void
   setUi(p: Partial<Store['ui']>): void
 }
 
-const initial = () => ({
-  added: [] as ProjectId[],
-  proj: {} as Store['proj'],
-  ui: { sidebarCollapsed: false, panel: 'open' as const, split: 0 },
-})
-
-export const useStore = create<Store>()(persist((set, get) => ({
-  ...initial(),
-  removeProject: (id) => set((s) => {
-    const proj = { ...s.proj }
-    delete proj[id]
-    return { added: s.added.filter((x) => x !== id), proj }
-  }),
-  patch: (id, fn) => {
-    if (privateSession() && !useReadings.getState().editable[id]) return toast('Du har bara läsbehörighet.')
-    const prev = get().proj[id] ?? emptyProj()
-    const cur: ProjState = structuredClone(prev)
-    fn(cur)
-    set((s) => ({ proj: { ...s.proj, [id]: cur } }))
-    record(id, prev, cur)
-  },
-  setServer: (id, st) => set((s) => ({ proj: { ...s.proj, [id]: { ...emptyProj(), ...s.proj[id], ...st } } })),
+export const useStore = create<Store>()(persist((set) => ({
+  added: [],
+  ui: { sidebarCollapsed: false, panel: 'open', split: 0 },
+  removeProject: (id) => set((s) => ({ added: s.added.filter((x) => x !== id) })),
   setUi: (p) => set((s) => ({ ui: { ...s.ui, ...p } })),
 }), {
   name: 'estim:live',
   version: 2,
-  partialize: (s) => ({ ...initial(), ui: s.ui }),
+  partialize: ({ ui }) => ({ ui }),
   merge: (saved, current) => ({ ...current, ui: (saved as Partial<Store> | undefined)?.ui ?? current.ui }),
   // version 1 stored the old default split, 0.55, as if it were chosen: start from the default again
-  migrate: (s, v) => (v < 2 ? { ...(s as Store), ui: { ...(s as Store).ui, split: 0 } } : s) as Store,
+  migrate: (s, v) => (v < 2 ? { ui: { ...(s as Store).ui, split: 0 } } : s) as Store,
 }))
 
-export const useProj = (id: ProjectId): ProjState => useStore((s) => s.proj[id]) ?? EMPTY
-const EMPTY = emptyProj()
-
-/** Forget what this browser holds of projects, as when no one is logged in. Changes that wait to be sent stay (sync.ts). */
-export const forgetProjects = () => useStore.setState({ added: [], proj: {} })
+/** Forget what this browser holds of projects, as when no one is logged in. */
+export const forgetProjects = () => useStore.setState({ added: [] })
 
 /** Opens the Källpanel after its X. A wide panel stays wide. */
 export function showPanel() { const { ui, setUi } = useStore.getState(); if (ui.panel === 'closed') setUi({ panel: 'open' }) }
-
-// ---- helpers (U2): thin wrappers over patch(), used by Kalkyl and Översikt ----
-const P = (id: ProjectId, fn: (s: ProjState) => void) => useStore.getState().patch(id, fn)
-/** Set or clear part of a post override. Pass undefined to clear that part. */
-export function setOverride(id: ProjectId, nr: string, part: { q?: number | undefined; t?: number | undefined }) {
-  P(id, (s) => {
-    const cur = { ...(s.overrides[nr] ?? {}) }
-    for (const k of ['q', 't'] as const) if (k in part) { const v = part[k]; if (v == null || !Number.isFinite(v)) delete cur[k]; else cur[k] = v }
-    if (cur.q == null && cur.t == null) delete s.overrides[nr]; else s.overrides[nr] = cur
-  })
-}
-export const clearOverride = (id: ProjectId, nr: string) => P(id, (s) => { delete s.overrides[nr] })
-/** Set a setting; undefined restores the bundle default. */
-export const setSetting = (id: ProjectId, key: string, v: number | undefined) => P(id, (s) => { if (v == null || !Number.isFinite(v)) delete s.settings[key]; else s.settings[key] = v })
-export const toggleReviewed = (id: ProjectId, k: string) => P(id, (s) => { if (s.reviewed[k]) delete s.reviewed[k]; else s.reviewed[k] = new Date().toISOString() })
-/** Note the person logged in as who set field's key last, as the backend will. */
-function byMe(s: ProjState, field: 'signoff' | 'notes', key: string) {
-  const me = useMe.getState().me
-  if (me) s.by = { ...s.by, [field]: { ...s.by?.[field], [key]: me.email } }
-}
-/** Sign a requirement row off, or undo its sign-off with null. */
-export const signOff = (id: ProjectId, krav: string, v: Signoff | null) => P(id, (s) => {
-  s.signoff ??= {}
-  if (v) s.signoff[krav] = v; else delete s.signoff[krav]
-  byMe(s, 'signoff', krav)
-})
-/** Write the comment on a post, or remove it with null. */
-export const setNote = (id: ProjectId, nr: string, text: string | null) => P(id, (s) => {
-  s.notes ??= {}
-  if ((s.notes[nr] ?? null) === text) return
-  if (text) s.notes[nr] = text; else delete s.notes[nr]
-  byMe(s, 'notes', nr)
-})

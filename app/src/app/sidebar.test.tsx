@@ -17,7 +17,7 @@ const { default: Sidebar } = await import('./Sidebar')
 
 const unsent = (id: string): Unsent => ({ id: id as ProjectId, name: `Projekt ${id}`, run_id: null, addedAt: '2026-12-22T09:00:00Z', removable: false, upload: 'open' })
 const reading = (id: string, job: JobState, reason: string | null = null): Observed =>
-  ({ id: id as ProjectId, name: `Projekt ${id}`, run_id: 'r1', addedAt: '2026-12-22T08:00:00Z', removable: false, reading: { running: false, end: null, job, reason } })
+  ({ id: id as ProjectId, name: `Projekt ${id}`, run_id: 'r1', addedAt: '2026-12-22T08:00:00Z', removable: false, reading: { running: false, job, reason } })
 
 /** The sidebar at `path`, and the opening tag and text of each project row by id. */
 function draw(path: string): Record<string, string> {

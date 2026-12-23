@@ -16,7 +16,7 @@ export const takes = (post: ReviewPost, quantity: number | null | undefined): qu
   quantity != null && quantity > 0 && (quantity !== post.q || confirms(post)) && !(post.whole && quantity % 1)
 
 export interface Reviewed {
-  /** The figures, null until they load and on a run this browser keeps. */
+  /** The figures, null until they load. */
   review: Review | null
   /** Nothing could be loaded at all. A failed reload keeps the figures shown. */
   failed: boolean

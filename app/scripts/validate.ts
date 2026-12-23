@@ -131,7 +131,7 @@ const dist = join(ROOT, 'dist')
 const built = existsSync(dist) ? walkFiles(dist).filter((f) => ['.html', '.js', '.css', '.json', '.svg', '.txt', '.webmanifest', '.xml'].includes(extname(f))) : []
 for (const f of built) {
   let raw = readFileSync(f, 'utf8')
-  // library code (exceljs, core-js) uses the English word "prototype" in strings and module names; never shown
+  // library code uses the English word "prototype" in strings and module names; never shown
   if (extname(f) === '.js') raw = raw.replace(/(?<![A-Za-z])prototype(?![A-Za-z])/g, 'PROTO')
   if (extname(f) === '.svg') raw = raw.replace(/<(style|script)[\s\S]*?<\/\1>/g, '').replace(/<[^>]*>/g, '\n') // only text nodes are visible; path data is not text
   scanFile(raw, relative(ROOT, f))

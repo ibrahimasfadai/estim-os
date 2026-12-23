@@ -16,7 +16,6 @@
   },
   "dependencies": {
     "@fontsource-variable/outfit": "^5.3.1",
-    "exceljs": "^4.4.0",
     "lucide-react": "^1.88.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

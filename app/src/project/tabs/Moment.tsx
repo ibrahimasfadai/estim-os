@@ -1,6 +1,6 @@
 // Owner: U2. Moment = "Vad ska göras" (Main.dc.html tabKalk 563–644).
 import { assumedPosts, sectionUnknown, tSource, uncountedPost } from '../../lib/truth'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { useReturned } from '../underlag'
 import { sessionMap } from '../../projects'
@@ -8,11 +8,10 @@ import { Search } from 'lucide-react'
 import { useProject } from '../context'
 import type { Post, ProjectId } from '../../types/bundle'
 import { fmtH, plural } from '../../lib/format'
-import { toggleReviewed } from '../../state/store'
 import { StatusGlyph } from '../../ui/StatusGlyph'
 import { LV } from '../../ui/level'
 import { PostRow, gridRow } from './parts/mo-row'
-import { ONLY_ASSUMED, fmtH1, revWhen } from './parts/ov-shared'
+import { ONLY_ASSUMED, fmtH1 } from './parts/ov-shared'
 import { MoRooms, roomTable } from './parts/mo-rooms'
 
 // open sections survive tab switches (not reloads)
@@ -36,7 +35,7 @@ function MiniBar({ ps, calc }: { ps: Post[]; calc: ReturnType<typeof useProject>
 }
 
 export default function Moment() {
-  const { id, b, calc, st, sel, fold, edits } = useProject()
+  const { id, b, calc, sel, fold } = useProject()
   const kept = useReturned() ? viewMem.get(id) : undefined
   const [q, setQ] = useState(() => kept?.q ?? '')
   const [params, setParams] = useSearchParams()
@@ -146,32 +145,11 @@ export default function Moment() {
         {visible.map((s) => {
           const isOpen = filtering ? true : open.has(s.k)
           const sc = calc.sections.find((x) => x.k === s.k)
-          const revd = edits === 'all' ? st.reviewed[s.k] : undefined
           return (
             <div key={s.k}>
               <SecHead k={s.k} name={s.name} testId={`sec-${s.k}`} open={isOpen} on={selSec === s.k} onClick={() => toggleSec(s.k)} ps={s.ps}
-                meta={`${filtering ? `${s.rows.length} av ` : ''}${plural(s.ps.length, 'post', 'poster')}`} hours={sectionUnknown(s.ps, calc) ? '–' : `${fmtH(sc?.h ?? 0)} h`}>
-                {revd && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, height: 20, padding: '0 8px', borderRadius: 999, background: 'var(--ink)', color: '#fff', fontSize: 11.5, flex: 'none' }}><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M5 12l5 5 9-10" /></svg>Granskat</span>}
-              </SecHead>
-              {isOpen && (
-                <>
-                  {s.rows.map((p) => <PostRow key={p.nr} p={p} selected={selNr === p.nr} />)}
-                  {!filtering && edits === 'all' && (
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '12px 16px', borderBottom: '1px solid var(--head)', background: 'var(--sechead)' }}>
-                      <button className="b" data-testid={`review-${s.k}`} aria-pressed={!!revd} onClick={() => toggleReviewed(id, s.k)}
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: 10, minHeight: 40, padding: '0 18px 0 12px', borderRadius: 999, background: '#fff', boxShadow: 'inset 0 0 0 1px var(--ring)' }}>
-                        <span style={{ width: 20, height: 20, borderRadius: '50%', boxShadow: 'inset 0 0 0 1.5px var(--ink)', display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 'none' }}>
-                          {revd && <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#17162B" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M5 12l5 5 9-10" /></svg>}
-                        </span>
-                        <span>
-                          <span style={{ display: 'block', fontSize: 13.5 }}>{revd ? `Granskat av dig ${revWhen(revd)}` : `Markera moment ${s.k} som granskat`}</span>
-                          <span style={{ display: 'block', fontSize: 12, color: 'var(--ink-2)' }}>{revd ? 'Klicka för att ångra' : 'Du har gått igenom posterna och källorna'}</span>
-                        </span>
-                      </button>
-                    </div>
-                  )}
-                </>
-              )}
+                meta={`${filtering ? `${s.rows.length} av ` : ''}${plural(s.ps.length, 'post', 'poster')}`} hours={sectionUnknown(s.ps, calc) ? '–' : `${fmtH(sc?.h ?? 0)} h`} />
+              {isOpen && s.rows.map((p) => <PostRow key={p.nr} p={p} selected={selNr === p.nr} />)}
             </div>
           )
         })}
@@ -192,8 +170,8 @@ export default function Moment() {
 }
 
 /** A moment's row in the table, or the row of the posts outside the total: number, name, count, bar and hours. */
-function SecHead({ k, name, meta, hours, open, on, ps, testId, onClick, children }: {
-  k: string; name: string; meta: string; hours: string; open: boolean; on: boolean; ps: Post[]; testId: string; onClick: () => void; children?: ReactNode
+function SecHead({ k, name, meta, hours, open, on, ps, testId, onClick }: {
+  k: string; name: string; meta: string; hours: string; open: boolean; on: boolean; ps: Post[]; testId: string; onClick: () => void
 }) {
   const { calc } = useProject()
   return (
@@ -207,7 +185,6 @@ function SecHead({ k, name, meta, hours, open, on, ps, testId, onClick, children
         <span className="ell" style={{ fontSize: 14, fontWeight: 500 }}>{name}</span>
         <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <span className="num" style={{ fontSize: 12.5, color: 'var(--ink-2)', flex: 'none' }}>{meta}</span>
-          {children}
           <MiniBar ps={ps} calc={calc} />
         </span>
       </span>

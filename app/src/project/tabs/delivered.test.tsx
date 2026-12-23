@@ -12,13 +12,11 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router'
 import type { Post, ProjectBundle } from '../../types/bundle'
 import type { Review } from '../../types/review'
-import { projectTabs, tabOpen } from '../../app/nav'
+import { PROJECT_TABS } from '../../app/nav'
 import { useReadings } from '../../app/readings'
 import { reviewCalc } from '../../lib/calc'
-import { emptyProj } from '../../state/store'
 import { ProjectContext, type ProjectCtx } from '../context'
-import { withCounts } from '../invented'
-import Anbud from './Anbud'
+import { answered, withCounts } from '../invented'
 import Fragor, { asksOf, frLists } from './Fragor'
 import Inkop from './Inkop'
 import Krav from './Krav'
@@ -41,12 +39,11 @@ function answer(b: ProjectBundle, hours: Record<string, number>, total: number):
   }
 }
 
-function show(Tab: ComponentType, b: ProjectBundle, review: Review | null, edits: ProjectCtx['edits'] = 'quantity', sel: string | null = null) {
-  const calc = reviewCalc(b, review ?? answer(b, {}, 0))
+function show(Tab: ComponentType, b: ProjectBundle, review: Review, sel: string | null = null) {
   const ctx: ProjectCtx = {
-    id: b.meta.id, b, m: { id: b.meta.id, docs: {} }, files: null, st: emptyProj(), calc,
+    id: b.meta.id, b, m: { id: b.meta.id, docs: {} }, files: null, calc: reviewCalc(b, review),
     doc: (d) => b.docs.find((x) => x.id === d), sel, select: () => {}, fold: () => {}, target: null, openRef: () => {},
-    review, edits, correct: () => {}, reload: async () => {}, saved: async () => null,
+    review, edits: true, correct: () => {}, reload: async () => {}, saved: async () => null,
   }
   return renderToStaticMarkup(<MemoryRouter><ProjectContext.Provider value={ctx}><Tab /></ProjectContext.Provider></MemoryRouter>)
 }
@@ -67,10 +64,9 @@ const linked = (b: ProjectBundle): ProjectBundle =>
 
 describe('a finished private reading', () => {
   test('opens with six tabs, and Frågor och risker in no navigation', () => {
-    expect(projectTabs(true).map((t) => t.label)).toEqual([
+    expect(PROJECT_TABS.map((t) => t.label)).toEqual([
       'Översikt', 'Underlag', 'Leveranskrav', 'Kalkyl', 'Inköp', 'Mängdunderlag',
     ])
-    expect([tabOpen('fragor', true), tabOpen('fragor', false)]).toEqual([true, false])
   })
 
   test('the posts estim could not count stand at each total and over the files, and none reads as assumed or without a quantity', () => {
@@ -79,10 +75,11 @@ describe('a finished private reading', () => {
     const b = stored('brf-lonnen')
     const lost = (ps: Post[]) => ps.map((p) => ({ ...p, lvl: 'EXT' as const, q: null, unit: '', outside: undefined, pctOf: undefined }))
     useReadings.getInitialState().editable[b.meta.id] = true // the dialog opens for those who may edit
-    const part = show(All, { ...b, posts: [...lost(b.posts.slice(0, 1)), ...b.posts.slice(1)] }, null)
+    const some = { ...b, posts: [...lost(b.posts.slice(0, 1)), ...b.posts.slice(1)] }, all = { ...b, posts: lost(b.posts) }
+    const part = show(All, some, answered(some))
     expect(part.split('2 poster utanför kalkylen').length).toEqual(3)
     expect(part).toContain('Kalkyl i Excel')
-    const none = show(All, { ...b, posts: lost(b.posts) }, null)
+    const none = show(All, all, answered(all))
     expect(tag(none, 'ov-total')).toContain('–')
     expect(none).toContain('Visa leveranskrav')
     for (const gone of ['Ladda ner', 'utanför kalkylen', 'veckor', 'Saknar mängd', 'bekräftade', 'Antalet', 'Utanför timmar']) expect(none).not.toContain(gone)
@@ -94,29 +91,21 @@ describe('a finished private reading', () => {
     expect(html).toContain('Antal som kalkylen bygger på')
     expect(html).toContain('Armaturer A2')
     expect(html).not.toContain('Inga mängder')
-    // the pipeline's register of measures without a post is left out, and a run this browser keeps still shows it
+    // the pipeline's register of measures without a post is left out
     const register = { id: 'observations', title: 'Mått utan kalkylpost', cols: [{ k: 'what', label: 'Uppgift' }, { k: 'use', label: 'Bedömning' }], rows: [{ id: 't1', cells: { what: 'Kabelstege', use: 'Kontrollera' } }] }
     const withRegister = { ...b, tables: [...b.tables, register] }
     expect(show(Mangder, withRegister, answer(withRegister, {}, 0))).not.toContain('Mått utan kalkylpost')
-    expect(show(Mangder, withRegister, null, 'all')).toContain('Mått utan kalkylpost')
   })
 
   test('Mängdunderlag lists what the drawings print beside each post, and how many of each label once a post is opened', () => {
     const b = withCounts({ 6.1: { taken: true, labels: { L2: { 'e301:1': 35 } } }, 6.3: { taken: true, labels: { A10t: { 'e301:1': 5 }, A7t: { 'e301:1': 59, 'el:2': 7 } } } })
-    const read = (sel: string | null) => [...show(Mangder, b, answer(b, {}, 0), 'quantity', sel).split('data-testid="ma-drawn"')[1].split('</section>')[0].matchAll(/>([^<>]+)</g)].map((m) => m[1])
+    const read = (sel: string | null) => [...show(Mangder, b, answer(b, {}, 0), sel).split('data-testid="ma-drawn"')[1].split('</section>')[0].matchAll(/>([^<>]+)</g)].map((m) => m[1])
     const rows = ['6.1', 'Armatur vid entré', '35', '35', '6.3', 'Armatur i trapphus', '60', '71']
     expect(read(null)).toEqual(['Räknat ur ritning', '2 poster', 'Vad', 'Antal', 'Ritningen visar', ...rows])
     expect(read('p:6.3').slice(5)).toEqual([...rows, 'A7t', '66', 'A10t', '5'])
     expect(show(Mangder, b, answer(b, {}, 0)).split('Räknat ur ritning').length).toEqual(2) // not among the reading's own tables too
     const alone = { ...b, tables: b.tables.slice(-1) }
     expect(show(Mangder, alone, answer(alone, {}, 0))).not.toContain('Inga mängder')
-  })
-
-  test('Anbud of a run this browser keeps lists its questions, reservations and boxes to check', () => {
-    const stock = stored('brf-lonnen')
-    const b = { ...stock, flags: [...stock.flags, { id: 'checkbox-1', kind: 'notering' as const, internal: true, title: 'Kryssruta', desc: '', posts: [], refs: [] }] }
-    const kept = show(Anbud, b, null, 'all')
-    for (const list of ['Frågor till beställaren', 'Förbehåll i anbudet', 'Kryssrutor att granska']) expect(kept).toContain(list)
   })
 
   test('a requirement leads to each question and risk its quote shares lines with, and each opens Frågor och risker on it', () => {
@@ -142,12 +131,10 @@ describe('a finished private reading', () => {
     expect(asksOf(b.krav.find((k) => k.id === 'K2')!, lists)).toEqual([{ sel: 'k:K2', label: 'Fråga 3' }])
     // the link lands on the item chosen, among the risks for a risk
     const chosen = 'box-shadow:inset 2px 0 0 #17162B'
-    expect(tag(show(Fragor, b, answer(b, {}, 0), 'quantity', 'f:F1'), 'fr-f:F1')).toContain(chosen)
-    const risk = show(Fragor, b, answer(b, {}, 0), 'quantity', 'f:F3')
+    expect(tag(show(Fragor, b, answer(b, {}, 0), 'f:F1'), 'fr-f:F1')).toContain(chosen)
+    const risk = show(Fragor, b, answer(b, {}, 0), 'f:F3')
     expect(tag(risk, 'fr-f:F3')).toContain(chosen)
     expect(risk).toContain('Risk 1')
-    // a run this browser keeps has no Frågor och risker, so nothing leads there
-    expect(show(Krav, b, null, 'all')).not.toContain('/fragor')
   })
 
   test('Frågor och risker lists the questions, and the notes for the offer as risks, each with what it touches', () => {
@@ -167,7 +154,7 @@ describe('a finished private reading', () => {
     expect(html).not.toContain('Arbete i garage i drift')
     expect(html).not.toContain('Markera som skickad')
     // a link to a risk opens the risks
-    const risks = show(Fragor, none, answer(none, { '1.1': 9, '1.2': 12 }, 21), 'quantity', 'f:F3')
+    const risks = show(Fragor, none, answer(none, { '1.1': 9, '1.2': 12 }, 21), 'f:F3')
     expect(risks).toContain('Risk 1')
     expect(risks).toContain('Arbete i garage i drift')
     expect(risks).toContain('Ingen post i kalkylen')

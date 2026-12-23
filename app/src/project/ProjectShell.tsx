@@ -5,29 +5,26 @@ import type { ProjectId } from '../types/bundle'
 import { ProjectProvider } from './context'
 import { ExportDialog } from './ExportDialog'
 import { useShellUi } from '../app/ui'
-import { doneRun, openedKey, useReadingOf, useReadings } from '../app/readings'
+import { doneRun, openedKey, useReadings } from '../app/readings'
 import ManagedReading, { type Entry } from '../screens/ManagedReading'
-import Reading from '../screens/Reading'
 import Oversikt from './tabs/Oversikt'
 import Moment from './tabs/Moment'
 import Underlag from './tabs/Underlag'
 import Krav from './tabs/Krav'
 import Mangder from './tabs/Mangder'
 import Inkop from './tabs/Inkop'
-import Anbud from './tabs/Anbud'
 import Komplettera from './tabs/Komplettera'
 import Fragor from './tabs/Fragor'
 import Kallpanel from './Kallpanel/Kallpanel'
-import { PANEL_TABS, tabOpen } from '../app/nav'
+import { PANEL_TABS } from '../app/nav'
 
-export const TABS = { oversikt: Oversikt, underlag: Underlag, krav: Krav, moment: Moment, inkop: Inkop, mangder: Mangder, anbud: Anbud, fragor: Fragor, komplettera: Komplettera } as const
+export const TABS = { oversikt: Oversikt, underlag: Underlag, krav: Krav, moment: Moment, inkop: Inkop, mangder: Mangder, fragor: Fragor, komplettera: Komplettera } as const
 export type TabKey = keyof typeof TABS
 
 export default function ProjectShell() {
   const { id, tab } = useParams()
   const loaded = useReadings((s) => s.loaded)
-  const reading = useReadingOf(id)
-  const job = useReadings(s => s.list.find(r => r.id === id && r.reading.job))
+  const job = useReadings(s => s.list.find(r => r.id === id))
   const done = useReadings(s => id ? doneRun(s, id) : undefined)
   const setPeek = useShellUi((s) => s.setPanelPeek)
   // an empty panel opened from the header belongs to the tabs that offer it
@@ -36,11 +33,10 @@ export default function ProjectShell() {
   if (!loaded) return <Skeleton />
   if (job && !done) return <ManagedReading key={job.run_id} entry={job} />
   if (done) {
-    return <Summary key={`${id}:${done}`} entry={job ?? { id, run_id: done, reading: { job: 'completed', running: false, reason: null, end: null } }} tab={tab}>
+    return <Summary key={`${id}:${done}`} entry={job ?? { id, run_id: done, reading: { job: 'completed', running: false, reason: null } }} tab={tab}>
       <Tab id={id} tab={tab} />
     </Summary>
   }
-  if (reading) return <Reading key={id} slug={id} />
   return <Tab id={id} tab={tab} />
 }
 
@@ -65,8 +61,7 @@ function Summary({ entry, tab, children }: { entry: Entry; tab: string | undefin
 function Tab({ id, tab }: { id: ProjectId; tab: string | undefined }) {
   const exportOpen = useShellUi((s) => s.exportOpen)
   const setExport = useShellUi((s) => s.setExport)
-  const delivered = useReadings((s) => !!doneRun(s, id))
-  if (!tab || !(tab in TABS) || !tabOpen(tab as TabKey, delivered)) return <Navigate to={`/p/${id}/oversikt`} replace />
+  if (!tab || !(tab in TABS)) return <Navigate to={`/p/${id}/oversikt`} replace />
   const T = TABS[tab as TabKey]
   return (
     <ProjectProvider id={id} fallback={<Skeleton />}>

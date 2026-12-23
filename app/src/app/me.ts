@@ -1,20 +1,17 @@
 // The person logged in to the backend, and log-out.
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
-import { api, bindSession, endSession, leave, privateSession } from '../projects'
-import { flush, useSync } from '../state/sync'
+import { api, bindSession, endSession, leave } from '../projects'
 
 /** `upload`: the person may create tenders in the firm. */
 export interface Firm { id: string; name: string; role: 'admin' | 'member'; upload?: boolean }
-export interface Me { email: string; id?: string; session?: string; firms?: Firm[] }
+export interface Me { email: string; id: string; session: string; firms?: Firm[] }
 export const useMe = create<{ me: Me | null }>(() => ({ me: null }))
-
-export const accountId = (me = useMe.getState().me) => me?.id ?? me?.email
 
 const uploadable = (me: Me | null) => me?.firms?.filter((f) => f.upload) ?? []
 export const useUploadFirms = () => useMe(useShallow((s) => uploadable(s.me)))
-/** Whether this person may start a new project: always on a local server, with a firm to upload to in private mode. */
-export const useCanUpload = () => useMe((s) => !privateSession() || uploadable(s.me).length > 0)
+/** Whether this person may start a new project: with a firm to upload to. */
+export const useCanUpload = () => useMe((s) => uploadable(s.me).length > 0)
 
 let channel: BroadcastChannel | undefined
 export function sessionChanged() {
@@ -22,15 +19,11 @@ export function sessionChanged() {
 }
 
 function watchSession() {
-  useSync.persist?.clearStorage()
   channel = new BroadcastChannel('estim:session')
   channel.onmessage = endSession
   const check = () => { if (useMe.getState().me) void api('/api/me').catch(() => {}) }
   addEventListener('focus', check)
   setInterval(check, 15_000)
-  addEventListener('beforeunload', (event) => {
-    if (!document.body.hidden && useSync.getState().outbox.length) event.preventDefault()
-  })
 }
 
 /** Ask the server who is logged in; the status it answered, 0 when it could not be reached. */
@@ -39,19 +32,10 @@ export async function loadMe(onExpiry: () => void): Promise<number> {
   if (r?.ok) {
     const me = await r.json() as Me
     useMe.setState({ me })
-    if (me.session) {
-      bindSession(me.session, onExpiry)
-      if (!channel) watchSession()
-    } else await useSync.persist?.rehydrate()
+    bindSession(me.session, onExpiry)
+    if (!channel) watchSession()
   }
   return r?.status ?? 0
-}
-
-/** Send the person's changes that wait; how many are still not stored. A private
- * session loses them at log-out. The local server's browser keeps them for the person's next log-in, so 0 there. */
-export async function unsaved(): Promise<number> {
-  await flush()
-  return privateSession() ? useSync.getState().outbox.length : 0
 }
 
 /** End the session on the server and go to the log-in screen, which clears what this browser holds of projects. False,
@@ -59,10 +43,8 @@ export async function unsaved(): Promise<number> {
 export async function logOut(): Promise<boolean> {
   const status = await api('/api/logout', { method: 'POST' }).then((r) => r.status, () => 0)
   if (status !== 204 && status !== 401) return false
-  if (privateSession()) {
-    sessionChanged()
-    leave('/logga-in')
-  } else location.assign('/logga-in')
+  sessionChanged()
+  leave('/logga-in')
   return true
 }
 

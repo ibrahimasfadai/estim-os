@@ -29,6 +29,7 @@ app and keeps the estimator's changes. The app shows the result and every source
 ```
 ./setup                                                   # once, and after a dependency changes
 ./dev                                                     # the product on invented data, until Ctrl-C
+.venv/bin/python -I tools/sandbox.py <tender dir> <run>   # the live reader alone, on stored answers
 .venv/bin/python -I pipeline/run.py <tender dir> <slug>   # run a tender
 ```
 
@@ -55,6 +56,10 @@ prints. Today's code builds the reading again from the stored answers, so it mus
 build. The firm's other tenders hold one reading each in every state the reading screens tell apart: a file check or
 reading in the queue or running, a reading past its last page, a duplicate file, an upload not yet sent, a cancelled
 reading and each kind of stop. The worker has no access to that firm, so they stay as they are.
+
+`tools/sandbox.py` runs the live reader and nothing else: no database, API, gateway or network. It calls the function
+the live site calls, `read_tender` in `pipeline/run.py`, with the stand-in's answers to the invented tender. See
+`pipeline/README.md`, The live reader.
 
 A run takes the tender folder as received and a slug, which becomes the bundle's `meta.id`:
 

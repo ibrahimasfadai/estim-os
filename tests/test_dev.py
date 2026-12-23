@@ -1,5 +1,6 @@
 """What ./dev adds to the product: a storage address that may only be this machine, and a stand-in for the model that
-knows one tender. app/e2e goes through the whole of it in a browser."""
+knows one tender. app/e2e goes through the whole of it in a browser. And the reader on its own, tools/sandbox.py."""
+import json
 import os
 import subprocess
 import sys
@@ -51,3 +52,23 @@ def test_the_reading_of_a_tender_the_stand_in_does_not_know_stops_at_once(owner,
     once(env)
     state = status(user, url)
     assert (state["state"], state["reason"]) == ("stopped", "provider_refused"), state
+
+
+ALONE = """import runpy, sys
+def alone(event, args):
+    if event in ("socket.connect", "socket.getaddrinfo") or event == "import" and args[0] in ("api", "psycopg"):
+        raise PermissionError(event, args[0])
+sys.addaudithook(alone)
+del sys.argv[0]
+runpy.run_path(sys.argv[0], run_name="__main__")"""
+
+
+def test_the_reader_runs_alone_from_a_tender_folder_and_from_the_intake_of_a_stored_run(tmp_path):
+    first, second = tmp_path / "kv/first", tmp_path / "kv/second"
+    for source, folder in ((fake.TENDER, first), (first, second)):
+        ran = subprocess.run([sys.executable, "-I", "-c", ALONE, ROOT / "tools/sandbox.py", source, folder],
+                             env={"HOME": str(tmp_path)}, cwd=tmp_path, capture_output=True, text=True, timeout=30)
+        assert not ran.returncode, ran.stderr
+    posts = [json.loads((folder / "bundle.json").read_bytes())["posts"] for folder in (first, second)]
+    assert len(posts[0]) == 6 and posts[0] == posts[1]
+    assert not [e for e in (second / "events.jsonl").read_text().splitlines() if '"intake"' in e]

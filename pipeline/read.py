@@ -50,6 +50,7 @@ from typing import NamedTuple
 
 import pypdfium2 as pdfium
 
+from ai_gateway import serve
 from pipeline import Refused, data_dir, event, load, preview, save, step_events
 from pipeline.check import place, unplaced
 from pipeline.intake import READ
@@ -566,16 +567,12 @@ class FastHolds:
     """
 
     def __init__(self, state: dict):
-        from ai_gateway import serve
-
         self.prices = load(serve.HERE / "model_prices.json")["prices"]
         self.room = round((state["limit_usd"] - state["spent_usd"] - state["held_usd"]) * serve.UNITS)
         self.active = 0
         self.changed = threading.Condition()
 
     def dispatch(self, model: str, body: dict, stopped: threading.Event, send: Callable[[], dict]) -> dict:
-        from ai_gateway import serve
-
         price = serve.price(self.prices, model, datetime.now(serve.ZONE).date().isoformat())
         if not price:
             raise Stop("setting", f"no current price for {model}")
@@ -611,13 +608,14 @@ class FastHolds:
 
 
 class Direct(NamedTuple):
-    """In-process transport for a single verified job. No HTTP, environment or file service."""
+    """The live reader's connection to the model, given by its caller. No HTTP, environment or file service.
+    prepare takes a request (step, retry, segment, route, model, body and the files its sha256s name) and gives the
+    answer, or a function that pays for one: the reader calls it once balance says there is room within limit_usd."""
     balance: Callable[[], bytes]
     prepare: Callable[[str, int, int, str, str, dict, dict[str, Path]], bytes | Callable[[], bytes]]
-    save_cut: Callable[[Path, Path, bytes], None]
-    checkpoint: Callable[[], None]
+    save_cut: Callable[[Path, Path, bytes], None]    # each PDF cut to the pages a request shows
+    checkpoint: Callable[[], None]    # after intake and after each group of pages
     limit_usd: float = 10
-    experiment: str = EXPERIMENT
     extra: Mapping[str, int] = MappingProxyType({})    # how many answers beyond two each step may ask for
 
 
@@ -682,7 +680,7 @@ class Vertex:
 
     def budget(self, phase: str) -> None:
         """Validate the experiment cap before admitting requests. A direct worker supplies its own balance."""
-        experiment = self.direct.experiment if self.direct else EXPERIMENT
+        experiment = serve.MANAGED if self.direct else EXPERIMENT
 
         def get(route: str) -> bytes:
             req = urllib.request.Request(f"{self.root}/{route}", headers={"Authorization": f"Bearer {self.token()}"})

@@ -41,7 +41,7 @@ def faulty(step, body):
         a["posts"][0]["krav"] = ["K2", "K1", "K4", "K3"]
         a["posts"].append({**a["posts"][0], "nr": "2.2", "name": "Dimmer", "krav": [], "outside": True, "lvl": "A",
                            "option": "Dimmer", "pctOf": {"label": "Option"},
-                           "estimate": {"q": 2, "lo": 1, "hi": 3, "basis": "En per rum"}})
+                           "estimate": {"q": 2, "lo": 0, "hi": 3, "basis": "En per rum"}})
         a["posts"].append(percentage("2.3", {"posts": ["2.1"]},
                                      estimate={"q": 0.1, "lo": 0.05, "hi": 0.2, "basis": "Som i Hus 1"}))
         del a["posts"][2]["basis"]
@@ -104,6 +104,8 @@ def test_sections_named_01_hold_the_posts_numbered_1(reading):
 
 def test_a_requirement_on_two_posts_stays_on_both_and_a_note_names_them(reading):
     assert [k["posts"] for k in reading.bundle["krav"]] == [["1.1", "2.1"], ["2.1"], ["1.1"], ["2.1"], []]
+    # K3 is bought for post 1.1. Post 2.1 names it too, and does not lack it.
+    assert not reading.bundle["qualityReview"]["missingMaterials"] and reading.bundle["checklist"][0]["state"] == "med"
     note = reading.told["shared-K1"]
     assert note["posts"] == ["1.1", "2.1"] and "1.1, 2.1" in note["title"] and note["refs"] == [ref(1)]
     assert not note["desc"]
@@ -129,7 +131,7 @@ def test_a_range_of_something_else_than_the_quantity_goes_and_its_explanation_st
     lump, _, option, rate = reading.bundle["posts"]
     assert (lump["q"], lump["t"]) == (1, 2)
     assert lump["estimate"] == {"q": 1, "lo": 1, "hi": 1, "basis": "Två till tre timmar"}
-    assert option["estimate"] == {"q": 2, "lo": 1, "hi": 3, "basis": "En per rum"}
+    assert option["estimate"] == {"q": 2, "lo": 0, "hi": 3, "basis": "En per rum"}
     assert "estimate" not in rate and rate["basis"] == "Som i Hus 1"
 
 

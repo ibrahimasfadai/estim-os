@@ -136,9 +136,9 @@ settings select the same checks during replay. Earlier results keep their origin
   change in `integrated.corrections`. The original answer stays bound to its receipt.
 - A requirement that the plan puts on a post and also sets aside stays on the post alone. A percentage field that names
   no section and no post is taken off a post whose unit is not a percentage. A post holds the requirements that the plan
-  gave it, whatever its own answer lists. A range that does not hold the post's quantity, often a range of its hours,
-  becomes the quantity alone and keeps its explanation. On a post without a quantity the explanation moves to `basis`.
-  The result mentions none of these changes.
+  gave it, whatever its own answer lists. A range that is of another figure than the post's quantity or does not hold it,
+  often a range of its hours, becomes the quantity alone and keeps its explanation. A post without a quantity gets no
+  range, and the explanation becomes its `basis` if it has none. The result mentions none of these changes.
 - A requirement can hold for several posts. When it is work or material, a note under Frågor och risker names the
   posts and says that it may be counted twice. A purchase that lost a link gets a note there too.
 - `integrated.tally_plan` traces observations by their one-based position in the planner input. Routing a

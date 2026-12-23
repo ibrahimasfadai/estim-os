@@ -311,7 +311,9 @@ def test_while_google_does_not_answer_a_session_holds_an_hour_after_google_last_
     google.set({"outage": True})
     later(identity.GRACE - 20)
     assert a("GET", "/api/me")[0] == 200
-    later(identity.RECHECK)
+    later(identity.RECHECK - 20)
+    assert a("GET", "/api/me")[0] == 200                                    # this request does not put off the next ask
+    later(20)
     assert a("GET", "/api/me")[0] == 401
     google.set({"outage": False})
     assert a("GET", "/api/me")[0] == 401                                    # it does not come back

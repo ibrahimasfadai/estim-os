@@ -41,7 +41,7 @@ def test_the_api_uses_googles_storage_without_the_setting_and_does_not_start_on_
 
 def test_the_reading_of_a_tender_the_stand_in_does_not_know_stops_at_once(owner, site, google, environment):
     cloud, env = environment
-    cloud.model = fake.only_invented
+    cloud.model = fake.stored
     company = firm(owner)
     pid, user = member(owner, google, site[0], company, "unknown")
     grant(owner, company, pid)

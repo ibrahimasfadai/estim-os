@@ -1,15 +1,8 @@
 """The AI gateway as the reader meets it, on this machine, with the stand-in model of ai_gateway/fake.py, which answers
 {} to every step, or the answer it is given for a step. It can hold a step's request until it is let go, tell a step
 to wait for requests under way, fail it with HTTP 503, refuse it as the AI gateway refuses, or pass on Google's refusal
-of the AI gateway's account as the live AI gateway does (HTTP 403, billing).
-tests/test_upload.py drives it in Python, and app/e2e-live over HTTP:
-
-    .venv/bin/python -I tests/standin.py <port>
-    POST /standin {"hold": [step], "busy": {step: n}, "fail": {step: n}, "refuse": [step], "provider": [step],
-                   "answer": {step: answer}}
-    POST /standin {"go": true}
-
-The first says what to do from now on, the second lets held requests go. A step is the request's X-Step header."""
+of the AI gateway's account as the live AI gateway does (HTTP 403, billing). A step is the request's X-Step header.
+tests/test_upload.py drives it."""
 import json
 import sys
 import threading
@@ -34,7 +27,7 @@ class Gateway:
     with a retry delay of 0.05 s, as many times as it holds; a step in `refuse` is refused, and one in `provider` gets
     Google's refusal of the AI gateway's account. A step in `answer` gets that JSON as the model's answer."""
 
-    def __init__(self, runs: Path | None = None, port: int = 0):
+    def __init__(self, runs: Path):
         self.runs, self.asked, self.hold, self.refuse, self.go = runs, [], set(), set(), threading.Event()
         self.provider: set[str] = set()
         self.busy: dict[str, int] = {}
@@ -45,11 +38,8 @@ class Gateway:
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                if self.path == "/standin":
-                    gw.set(body)
-                    return self.reply(204, b"", {})
                 step = self.headers["X-Step"]
-                stored = bool(gw.runs and (gw.runs / self.headers["X-Run"] / "files.json").is_file())
+                stored = (gw.runs / self.headers["X-Run"] / "files.json").is_file()
                 gw.asked.append((step, stored))
                 if step in gw.hold:
                     gw.go.wait(60)
@@ -80,21 +70,8 @@ class Gateway:
             def log_message(self, *args):
                 pass
 
-        self.srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self.srv.serve_forever, args=(0.01,), daemon=True).start()
-
-    def set(self, what: dict) -> None:
-        """Let held requests go, or say what to hold, keep busy, fail, refuse, refuse as Google and answer from now
-        on."""
-        if what.get("go"):
-            self.go.set()
-            return
-        self.go.set()
-        self.go = threading.Event()
-        self.hold, self.refuse = set(what.get("hold", [])), set(what.get("refuse", []))
-        self.provider = set(what.get("provider", []))
-        self.busy, self.fail = dict(what.get("busy", {})), dict(what.get("fail", {}))
-        self.answers = dict(what.get("answer", {}))
 
     def steps(self, since: int = 0) -> list[str]:
         return [s for s, _ in self.asked[since:]]
@@ -102,9 +79,3 @@ class Gateway:
     def close(self):
         self.go.set()
         self.srv.shutdown()
-
-
-if __name__ == "__main__":
-    gateway = Gateway(port=int(sys.argv[1]))
-    print(f"stand-in AI gateway on http://127.0.0.1:{gateway.srv.server_address[1]}", flush=True)
-    threading.Event().wait()

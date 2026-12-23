@@ -48,7 +48,7 @@ stand-ins, `ai_gateway/fake.py` and `tests/standin_identity.py`, and the API, th
 address, the account to log in with and a link to the finished tender. The stand-in has answers to that tender alone:
 upload it again to see a reading run. The reading of any other tender stops. Ctrl-C stops everything and deletes what
 it made. The app opens on port 5173; `--port` gives another, for a second checkout beside the first. Vite runs once
-per checkout.
+per checkout; `--built` builds the app instead, and the API serves it as on the live site.
 
 `./dev --run <run folder>` also shows a stored reading, in a second firm with an account of its own that the terminal
 prints. Today's code builds the reading again from the stored answers, so it must be one that today's reader can still
@@ -105,7 +105,7 @@ private data and no Google login. The same commands, locally:
 ```
 .venv/bin/ruff check . && .venv/bin/pyright && .venv/bin/vulture
 .venv/bin/python -I -m pytest -q -p no:cacheprovider tests
-cd app && bun run typecheck && bun run lint && bun run unused && bun run test && bun run validate && bun run e2e:live && bun run e2e
+cd app && bun run typecheck && bun run lint && bun run unused && bun run test && bun run validate && bun run e2e
 ```
 
 The check also scans every commit of the pull request for secrets.
@@ -140,14 +140,10 @@ record in `mutants/`:
 .venv/bin/python .github/scripts/faults.py origin/main
 ```
 
-The Python tests build their own invented tenders. `e2e:live` starts its own API, which serves the built app, on a
-copy of the invented runs in `app/e2e-live/runs`, with the stand-in AI gateway `tests/standin.py` and the stand-in of
-Google's log-in `tests/standin_identity.py`, logs in an invented account, and uploads the invented tender in
-`app/e2e-live/tender`. `ESTIM_E2E_PORT` moves it off ports 8797, 8796 and 8795.
-
-`e2e` starts `./dev`, which reads the invented tender in `tests/tender`, and goes through the product in a browser: log
-in, upload, wait, open the estimate, click a source and download the calculation. Its pictures are in `app/e2e/out`.
-`ESTIM_E2E_PORT` moves it off port 8798. Stop a `./dev` in the same checkout first.
+The Python tests build their own invented tenders. `e2e` starts `./dev --built` once and works in it as an estimator
+does, in a browser: uploads the invented tender in `tests/tender`, waits while it is read, changes and downloads the
+calculation. A new test goes to the file of what the estimator does, and tells the stand-ins what to answer through
+`product.ts`. The pictures are in `app/e2e/out`. `ESTIM_E2E_PORT` moves the run off port 8798.
 
 ## Act as the agent
 

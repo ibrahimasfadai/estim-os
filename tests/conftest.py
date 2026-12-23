@@ -2,7 +2,6 @@
 this machine: a reading whose test lacked one step's saved answer once asked Vertex AI from a machine whose
 $ESTIM_DATA holds a project. Every server a test starts has the stand-in log-in service of
 tests/standin_identity.py in Google's place, with no account and the config README sets."""
-import os
 import sys
 import urllib.parse
 import urllib.request
@@ -15,7 +14,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from standin_identity import KEY, PROJECT, Identity
 
 OPEN = urllib.request.urlopen
-WORKERS = os.environ.get("ESTIM_INTAKE_WORKERS")    # as the tests were started, for the tests of the workers
 
 
 @pytest.fixture(autouse=True)
@@ -46,22 +44,3 @@ def google(standin_google) -> Iterator[Identity]:
                             ("IDENTITY_URL", standin_google.url), ("GCE_METADATA_HOST", host)]:
             settings.setenv(name, value)
         yield standin_google
-
-
-@pytest.fixture(autouse=True)
-def one_worker() -> Iterator[None]:
-    """Intake, and each reading a test starts, reads PDFs in its own process: a test starts no worker process, and
-    mutmut sees the functions that read a page. Set apart from the test's own monkeypatch, whose undo would take it
-    away."""
-    with pytest.MonkeyPatch.context() as settings:
-        settings.setenv("ESTIM_INTAKE_WORKERS", "1")
-        yield
-
-
-@pytest.fixture
-def workers(monkeypatch) -> int:
-    """For a test of the workers: intake reads PDFs in as many worker processes as ESTIM_INTAKE_WORKERS said when the
-    tests were started, 2 at least."""
-    count = max(2, int(WORKERS or 2))
-    monkeypatch.setenv("ESTIM_INTAKE_WORKERS", str(count))
-    return count

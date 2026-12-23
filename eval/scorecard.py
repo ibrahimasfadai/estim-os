@@ -73,8 +73,8 @@ stands on, each key: value of an object written in a comment, and each number af
 answer, under that field's name, equal to one of its examples, which the tender text the request sent does not print,
 case and runs of white space aside: nothing but the format gives it. On 16 Dec 2026 every stored frame answer, 100 of
 100, set the project's status to an example the format offered, and no tender prints it. Short page batches omit
-the contract. Structured requests can also carry examples in their response schema. Decisions and embeddings count
-towards tokens but have neither a generated answer to check for examples nor a generation limit. Unknown formats fail.
+the contract. Structured requests can also carry examples in their response schema. Decisions count towards tokens but
+have neither a generated answer to check for examples nor a generation limit. Unknown formats fail.
 
 Last it prints the tokens of each job's run from the records its result was built from: per step the input, the cached
 part of it and its share, the thinking, the answer, and the output, which is the thinking and the answer together, also
@@ -83,8 +83,9 @@ made before it summed the thinking lacks that sum, so the lines come from the re
 
 A run is finished when its result was built from the records now in its calls/: report.json lists each record it was
 built from by its sha256, and pipeline/run.py builds a result only when each record's request carries the answers of
-the records before it. A run whose newest result is not built so, because a step was asked again after it with --only
-or a record was changed by hand, is not judged.
+the records before it. A run whose newest result is not built so, because a record was changed by hand, is not
+judged. Neither is a reading by another version of today's reader, one whose settings, or the shape of an answer it was
+asked for, are not today's.
 
 --check fails a step whose output is above NEAR_LIMIT of its limit: an answer cut at the limit stops the reading. It
 also compares each job with its entry in $ESTIM_DATA/eval/baseline.json. A count where higher is worse fails above its
@@ -108,45 +109,39 @@ part fails as above, the baseline holds a number this run did not produce, the b
 run built from its records, an answer its run was built from repeats an example value of the result format, or
 misses.json, false_flags.json or holds.json holds cases of a tender that jobs.json does not list.
 
-jobs.json is a list of {"slug", "tender", "args"}, with paths relative to $ESTIM_DATA (default ~/estim-os-data), and
-so is the default --runs. These files name real tenders, so they stay out of git.
+jobs.json is a list of {"slug"}, and the default --runs is $ESTIM_DATA/runs, by default ~/estim-os-data/runs. These
+files name real tenders, so they stay out of git.
 
---require-fresh implies --check and also requires a new integrated reading per job. It checks the newest
-folder including stopped runs, the invocation and event clocks, the HTTP attempts and charges behind every
-answer, coverage of the required stages and exact offline reconstruction of the saved result.
-Keep --check for the existing saved baseline.
-
-Run: .venv/bin/python -I eval/scorecard.py [--check] [--require-fresh] [--runs DIR] [--jobs FILE] [--baseline FILE]
+Run: .venv/bin/python -I eval/scorecard.py [--check] [--runs DIR] [--jobs FILE] [--baseline FILE]
 """
 import argparse
 import hashlib
 import json
-import math
 import os
 import re
 import shlex
 import sys
 import unicodedata
 from collections import Counter
-from importlib import import_module
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from pipeline import evidence  # noqa: E402
 from pipeline.check import (  # noqa: E402
     cited_lines,
     code_count,
     digits,
     drawing_counts,
-    is_open,
     label_index,
     quote_span,
-    verify_refs,
 )
-from pipeline.read import FORMAT, records, step_of  # noqa: E402
+from pipeline.read import records, step_of  # noqa: E402
+from pipeline.run import LIVE  # noqa: E402
 
 DATA = Path(os.environ.get("ESTIM_DATA") or "~/estim-os-data").expanduser()
 EVAL = DATA / "eval"
+FORMAT = "\nKONTRAKT (TypeScript)\n"   # in a request that carries the result format, the format follows this line
 ENR_LABEL = re.compile(r"\bE[\s.-]*(?:nr|nummer)\b", re.I)
 ENR = re.compile(r"(?<!\d)\d{2}\s?\d{3}\s?\d{2}(?!\d)")
 FIELD = re.compile(r"\s*(\w+)\??\s*:")
@@ -168,7 +163,6 @@ HOLDS = {    # per kind of known hold: the items of a result whose checked quote
     "missing sheet": (lambda b: [f for f in b["flags"] if f["kind"] == "saknas"], False, None),
 }
 HELD = tuple(f"known holds: {k}" for k in HOLDS)
-FAST_MODEL = "gemini-3.8-flash"
 NEAR_LIMIT = 0.9    # a step's output above this share of its limit fails: the newest stored readings of the test
                     # tenders reached 85 % at most on 16 Dec 2026, and the two answers that were cut stopped at 100 %
 
@@ -263,92 +257,16 @@ def read_record(run: Path, name: str, seen: set) -> dict:
     return record
 
 
-def fast_reading(settings: dict) -> bool:
-    integrated = settings.get("integrated")
-    return isinstance(integrated, dict) and integrated.get("fast") is True
-
-
-def quality_reading(settings: dict) -> bool:
-    integrated = settings.get("integrated")
-    if not isinstance(integrated, dict) or "quality" not in integrated:
-        return False
-    if not fast_reading(settings) or integrated["quality"] is not True:
-        raise ValueError("quality changes require the fast reader")
-    return True
-
-
-def fast_generation(record: dict, intake: dict, *, quality=False) -> tuple[str, dict]:
-    """Validate the saved provider shape before deriving any sources or rows. A split can change task."""
-    from pipeline import evidence, integrated, operations
-
-    config = record["request"]["generationConfig"]
-    limit = config["maxOutputTokens"]
-    if (record["model"] != FAST_MODEL or record.get("thinking") != "low"
-            or config["thinkingConfig"]["thinkingLevel"] != "low" or type(limit) is not int or not 1 <= limit <= 65536):
-        raise ValueError("invalid fast generation settings")
-    task, *suffix = record["step"].split("-")
-    extract = None
-    if task == "list":
-        extract = import_module("pipeline.fast_extract")
-        number, *branches = suffix
-        if not number.isdecimal() or int(number) < 1:
-            raise ValueError("invalid extraction group")
-        batch = integrated.groups(intake)[int(number) - 1]
-        for branch in branches:
-            if branch not in ("a", "b") or len(batch) < 2:
-                raise ValueError("invalid extraction split")
-            middle = len(batch) // 2
-            batch = batch[:middle] if branch == "a" else batch[middle:]
-        task = extract.task(batch, intake)
-    schema = config["responseSchema"]
-    frame = quality and task == "frame"
-    legacy = frame and schema == evidence.schema("frame", quality=True, legacy_frame=True)
-    if not legacy and schema != (evidence.schema(task, quality=True) if quality else evidence.schema(task)):
-        raise ValueError("unexpected response schema")
-    answer = strict_json(record["answer"])
-    operations.shape(answer, schema)
-    if extract is not None:
-        answer = extract.expand(task, answer)
-        operations.shape(answer, evidence.schema("extract"))
-        if quality and Counter((p["d"], p["p"]) for p in answer["sidor"]) != Counter(batch):
-            raise ValueError("unexpected extraction scope")
-    if frame and not legacy:
-        # Independently recover the actual quotes seen by the planner. fast_inputs checks them against extraction.
-        parts = record["request"]["contents"][0]["parts"]
-        refs = {}
-        for i, label in ((1, "KRAV"), (3, "ANTAL")):
-            name, _, payload = parts[i]["text"].partition("\n")
-            if name != label:
-                raise ValueError("unexpected planner scope")
-            for entry in strict_json(payload):
-                sources = entry["refs"]
-                if label == "ANTAL":
-                    sources.extend(entry[k] for k in ("src", "guide") if entry.get(k))
-                for ref in sources:
-                    index = ref.pop("cite")
-                    if type(index) is not int or index < 1 or refs.setdefault(index, ref) != ref:
-                        raise ValueError("ambiguous planner citation")
-        for table in answer["tables"]:
-            for row in table["rows"]:
-                row["refs"] = [refs[i] for i in row["refs"]]
-        for field in answer["fill"]:
-            if "src" in field:
-                field["src"] = refs[field["src"]]
-        operations.shape(answer, evidence.schema(task, quality=True, legacy_frame=True))
-    return task, answer
-
-
 def operation(record: dict) -> str:
     """Recognise the saved request itself. A step name alone cannot exempt it from generation checks."""
     request, model = record.get("request"), record.get("model", "")
     if not isinstance(request, dict):
         raise ValueError("missing request")
-    expected = {"gemini-decision-2": "decisions", "gemini-embedding-2": "embed"}.get(model, "generate")
+    expected = "decisions" if model == "gemini-decision-2" else "generate"
     if record.get("kind", expected) != expected or record.get("finish", "STOP") != "STOP":
         raise ValueError("wrong operation or incomplete answer")
     step = record.get("step", "")
-    role = step.partition("-")[0]
-    if expected != {"embed": "embed", "decision": "decisions"}.get(role, "generate"):
+    if expected != ("decisions" if step.startswith("decision-") else "generate"):
         raise ValueError("step and model disagree")
     if expected != "generate":
         answer = strict_json(record["answer"])
@@ -359,22 +277,15 @@ def operation(record: dict) -> str:
                 or not u["prompt"] or u["output"] or u["cached"]
                 or not step.rpartition("-")[2].isdecimal()):
             raise ValueError("invalid auxiliary usage or step")
-        if model == "gemini-decision-2":
-            questions, probs = request.get("questions"), answer.get("probabilities")
-            if (answer.keys() != {"probabilities", "usage"}
-                    or step.rpartition("-")[0] not in ("decision-pair", "decision-price")
-                    or request.keys() != {"text", "questions"} or not isinstance(questions, dict) or not questions
-                    or not all(k and isinstance(v, str) and v for k, v in questions.items())
-                    or not isinstance(probs, dict) or probs.keys() != questions.keys()
-                    or not all(type(v) in (int, float) and 0 <= v <= 1 for v in probs.values())):
-                raise ValueError("invalid decision")
-            return "decision"
-        vector = answer.get("vector")
-        if (answer.keys() != {"vector", "usage"} or step.rpartition("-")[0] != "embed" or request.keys() != {"text"}
-                or not isinstance(vector, list) or not vector
-                or not all(type(v) in (int, float) for v in vector) or not 0 < math.hypot(*vector) < math.inf):
-            raise ValueError("invalid embedding")
-        return "embed"
+        questions, probs = request.get("questions"), answer.get("probabilities")
+        if (answer.keys() != {"probabilities", "usage"}
+                or step.rpartition("-")[0] not in ("decision-pair", "decision-price")
+                or request.keys() != {"text", "questions"} or not isinstance(questions, dict) or not questions
+                or not all(k and isinstance(v, str) and v for k, v in questions.items())
+                or not isinstance(probs, dict) or probs.keys() != questions.keys()
+                or not all(type(v) in (int, float) and 0 <= v <= 1 for v in probs.values())):
+            raise ValueError("invalid decision")
+        return "decision"
     match request.get("contents"):
         case [{"parts": [{"text": str(head)}, *rest]}]:
             schema = request.get("generationConfig", {}).get("responseSchema")
@@ -469,6 +380,7 @@ def usage(record: dict) -> dict:
 
 
 def token_row(record: dict) -> dict:
+    """A record's step, input, cached input, thinking, answer, output and the output limit its request names."""
     u, limit = usage(record), None
     if operation(record) == "generate":
         limit = record["request"]["generationConfig"]["maxOutputTokens"]
@@ -476,13 +388,6 @@ def token_row(record: dict) -> dict:
             raise ValueError("invalid generation limit")
     return {"step": record["step"], "input": u["prompt"], "cached": u["cached"], "thinking": u["thoughts"],
             "answer": u["output"] - u["thoughts"], "output": u["output"], "limit": limit}
-
-
-def step_tokens(run: Path, names) -> list[dict]:
-    """Per record of names in run's calls/, in that order: its step, input, cached input, thinking, answer, output and
-    the output limit its request names."""
-    seen = set()
-    return [token_row(read_record(run, name, seen)) for name in names]
 
 
 def token_lines(slug: str, steps: list[dict]) -> list[str]:
@@ -511,21 +416,38 @@ def reported(runs: Path, slug: str) -> list:
     return sorted(d for d in (runs / slug).glob("*") if (d / "report.json").is_file()) if (runs / slug).is_dir() else []
 
 
+def outdated(run: Path) -> str | None:
+    """Why another version of today's reader made the run, or None. The stored readings of the test tenders are of the
+    reader before it. They have no integrated settings and are judged as they stand."""
+    path = run / "run.json"
+    settings = json.loads(path.read_text())["settings"] if path.is_file() else {}
+    if not settings.get("integrated"):
+        return None
+    if any(settings.get(k) != v for k, v in LIVE.items()):
+        return "it was read with other settings than today's"
+    for name in records(run):
+        config = json.loads((run / "calls" / name).read_text())["request"].get("generationConfig")
+        if config and config["responseSchema"] not in evidence.SCHEMAS.values():
+            return f"step {step_of(name)} was asked for an answer of another shape than today's"
+    return None
+
+
 def mixed(run: Path) -> str | None:
-    """Why the result of run is not built from the records now in its calls/, naming the step, or None when it is."""
+    """Why the result of run is not judged, naming the step: it is not built from the records now in its calls/, or
+    another version of the reader made it. None when it is judged."""
     built = json.loads((run / "report.json").read_text()).get("calls")
     if built is None:
         return "its report.json lists no records, so what its result was built from is unknown"
     now = records(run)
     name = next((n for n in sorted(built.keys() | now.keys()) if built.get(n) != now.get(n)), None)
-    return None if name is None else (
+    return outdated(run) if name is None else (
         f"step {step_of(name)} has a record in calls/ that its result was not built from" if name not in built else
         f"step {step_of(name)} lacks the record its result was built from" if name not in now else
         f"step {step_of(name)} was asked again after its result was built")
 
 
 def finished(runs: Path, slug: str) -> list:
-    """The run folders of slug whose result was built from the records now in their calls/, oldest first."""
+    """The run folders of slug whose result is judged (mixed), oldest first."""
     return [d for d in reported(runs, slug) if not mixed(d)]
 
 
@@ -570,10 +492,24 @@ def built_guides(run: Path) -> set:
 
 
 def covered(lines: dict, dup: dict, value) -> dict:
-    """The lines that the quotes under value cover, {(doc, page): {line index}}, with the quotes found again as the
-    check step found them."""
+    """The lines that the quotes under value cover, {(doc, page): {line index}}. The check step kept only quotes it
+    found, each on its page and as printed there, with its lines when the reader named them."""
     cited = []
-    verify_refs(value, lines, {"verified": 0, "moved": 0}, [], cited, "")
+
+    def visit(node):
+        if isinstance(node, list):
+            for child in node:
+                visit(child)
+        elif isinstance(node, dict):
+            for key, child in node.items():
+                if key in ("refs", "qtyRefs", "src", "guide"):
+                    # A ring on a drawing (pipeline/drawings.py) has no quote.
+                    cited.extend(("", r["d"], r["p"], r["q"], r.get("line"), r.get("endLine"))
+                                 for r in (child if isinstance(child, list) else [child]) if "q" in r)
+                else:
+                    visit(child)
+
+    visit(value)
     return cited_lines(lines, cited, dup)[0]
 
 
@@ -617,6 +553,11 @@ def places(run: Path, bundle: dict, lines: dict, dup: dict, misses: list, source
         return d, p, span
 
     return [[place(miss, w) for w in miss["where"]] for miss in misses]
+
+
+def is_open(entry: dict) -> bool:
+    """An entry of work or material that no post takes and that was not set aside."""
+    return entry["status"] == "fraga" and not entry["posts"]
 
 
 def known_misses(run: Path, bundle: dict, misses: list) -> list:
@@ -744,7 +685,7 @@ def check(jobs: list, counts: dict, built: dict, unlabelled: dict, unjudged: Cou
     that line gives the run's entry for the baseline only when the job fails nothing. False when a tender has known
     misses, false flags or holds and no job (unjudged: {(file name, slug): cases}), a job has no finished run, its
     newest run with a report is not finished, its run has no labels for what label.py sends now (unlabelled: {slug: run
-    id}), a step of its run (tokens: {slug: step_tokens of its run}) wrote more than NEAR_LIMIT of its output limit, the
+    id}), a step of its run (tokens: {slug: a token_row per record}) wrote more than NEAR_LIMIT of its output limit, the
     baseline has no calls, or no parts for a run built from its records, a number or a part fails as the module says, a
     number has no baseline, the baseline holds a number this run did not produce, or an answer its run was built from
     repeats an example value of the result format (repeated: {slug: a line per such answer}). built is {slug: {"calls":
@@ -762,17 +703,14 @@ def check(jobs: list, counts: dict, built: dict, unlabelled: dict, unjudged: Cou
         slug = job["slug"]
         if why := refused(a.runs, slug):
             failed.add(slug)
-            cmd = shlex.join([".venv/bin/python", "-I", "pipeline/run.py", str(DATA / job["tender"]), slug,
-                              *job["args"], *runs, "--run-id", reported(a.runs, slug)[-1].name])
-            print(f"FAIL {slug}: {why}. Continue it, which asks each step whose request changed (add --plan to "
-                  f"see which) and builds its result, then check again: {cmd}")
+            print(f"FAIL {slug}: {why}. Put a newer reading of the tender in {a.runs / slug}, or put back any record "
+                  "that was changed since, then check again.")
             if slug not in counts:
                 continue
         if slug not in counts:
             failed.add(slug)
-            cmd = shlex.join([".venv/bin/python", "-I", "pipeline/run.py", str(DATA / job["tender"]), slug,
-                              *job["args"], *runs])
-            print(f"FAIL {slug}: no finished run in {a.runs / slug}. Run the tender, then check again: {cmd}")
+            print(f"FAIL {slug}: no finished run in {a.runs / slug}. Put a reading of the tender there, then check "
+                  "again.")
             continue
         if slug in unlabelled:
             failed.add(slug)
@@ -793,12 +731,6 @@ def check(jobs: list, counts: dict, built: dict, unlabelled: dict, unjudged: Cou
                   "or say in words what goes there, and ask the steps again.")
         mine, now, parts = baseline.get(slug, {}), built[slug]["calls"], built[slug]["parts"]
         same = mine.get("calls") == now
-        if a.require_fresh:
-            from eval.whole import fresh_trial
-            latest = max(p for p in (a.runs / slug).iterdir() if p.is_dir())
-            if same or finished(a.runs, slug)[-1] != latest or not fresh_trial(latest):
-                failed.add(slug)
-                print(f"FAIL {slug}: the latest folder lacks proof of a new, completed integrated reading")
         if "calls" not in mine:
             failed.add(slug)
             print(f'FAIL {slug}: the baseline has no "calls", the records its numbers were built from. Add "calls": '
@@ -868,15 +800,12 @@ def check(jobs: list, counts: dict, built: dict, unlabelled: dict, unjudged: Cou
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--check", action="store_true", help="compare with the baseline and exit 1 when a count is worse")
-    ap.add_argument("--require-fresh", action="store_true", help="also require new, complete integrated readings")
     ap.add_argument("--runs", type=Path, default=DATA / "runs")
     ap.add_argument("--jobs", type=Path, default=EVAL / "jobs.json")
     ap.add_argument("--baseline", type=Path, default=EVAL / "baseline.json")
     a = ap.parse_args(argv)
-    a.check |= a.require_fresh
     if not a.jobs.is_file():
-        sys.exit(f'No jobs file at {a.jobs}. It lists the test tenders: a JSON list of {{"slug", "tender", "args"}}, '
-                 f"with paths relative to {DATA}.")
+        sys.exit(f'No jobs file at {a.jobs}. It lists the test tenders: a JSON list of {{"slug"}}.')
     jobs = json.loads(a.jobs.read_text())
     misses = json.loads((EVAL / "misses.json").read_text()) if (EVAL / "misses.json").is_file() else None
     falses = json.loads((EVAL / "false_flags.json").read_text()) if (EVAL / "false_flags.json").is_file() else None
@@ -929,24 +858,12 @@ def main(argv=None):
         counts[slug] = {"quotes dropped": r["quotes"]["dropped"], **sizes}
         built[slug] = {"calls": r["calls"], "parts": digests(bundle)}
         tokens[slug], repeated[slug], seen = [], [], set()
-        try:
-            meta = run / "run.json"
-            settings = strict_json(meta.read_text()).get("settings", {}) if meta.is_file() else {}
-            fast, quality = fast_reading(settings), quality_reading(settings)
-            intake = strict_json((run / "intake.json").read_text()) if fast else None
-        except (OSError, ValueError, AttributeError):
-            sys.exit(f"FAIL {slug}: invalid reading settings or intake")
         for name in r["calls"]:
             try:
                 record = read_record(run, name, seen)
                 tokens[slug].append(token_row(record))
-                if intake is not None:
-                    if record.get("kind") == "embed" or record["step"].startswith("embed-"):
-                        raise ValueError("remote embedding in fast reading")
-                    if tokens[slug][-1]["limit"] is not None:
-                        fast_generation(record, intake, quality=quality)
                 found = repeats(record)
-            except (ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError, ImportError):
+            except (ValueError, KeyError, IndexError, TypeError, AttributeError, OverflowError):
                 sys.exit(f"FAIL {slug}: unknown or invalid request record for step {name.partition('-')[2][:-5]}")
             if found:
                 values = sorted(f"{f} {json.dumps(v, ensure_ascii=False)}" for f, v in found)

@@ -6,10 +6,9 @@ percentage times 100 with %, an amount with its thousands apart and its kr. A hi
 is hidden. An empty cell, such as one the bidder is to fill in, draws nothing. A CSV is one sheet without a name. A
 workbook saved under the old .xls name is read; a file in the old binary format is not."""
 import datetime as dt
-import io
 import json
+import re
 import sys
-import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -19,10 +18,12 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from pipeline.check import _norm, build, resolve_quote  # noqa: E402
-from pipeline.intake import MASK, intake, workers  # noqa: E402
-from pipeline.read import tender_parts  # noqa: E402
-from pipeline.run import main as run  # noqa: E402
+from reader import answering as answers  # noqa: E402
+from reader import built, parts_of, pdf, read_whole, source  # noqa: E402
+
+from ai_gateway.fake import ref, reply  # noqa: E402
+from pipeline.check import _norm, resolve_quote  # noqa: E402
+from pipeline.intake import MASK, intake  # noqa: E402
 
 KR = '_-* #,##0\\ "kr"_-;\\-* #,##0\\ "kr"_-;_-* "-"??\\ "kr"_-;_-@_-'    # the accounting format a tender form uses
 WIDE = [f"Område {n}: belysning och kraft" for n in range(1, 9)]
@@ -65,14 +66,14 @@ def saved(path: Path, values: dict[str, int]) -> None:
             z.writestr(n, raw)
 
 
-def read(tmp_path: Path, files: dict[str, object], mask: bool = False):
+def read(tmp_path: Path, files: dict[str, object]):
     """intake of a tender made of `files` (name -> a function that writes the file, or its bytes): the intake data,
     each doc's lines and the manifest."""
     tender = tmp_path / "tender"
     tender.mkdir()
     for name, make in files.items():
         make(tender / name) if callable(make) else (tender / name).write_bytes(make)  # type: ignore[arg-type]
-    data = intake(tender, tmp_path / "run", mask, workers())
+    data = intake(tender, tmp_path / "run")
     b = tmp_path / "run" / "b"
     lines = {f["id"]: json.loads((b / "lines" / f"{f['id']}.json").read_text()) for f in data["files"]
              if (b / "lines" / f"{f['id']}.json").is_file()}
@@ -105,7 +106,7 @@ def test_each_cell_of_a_workbook_reaches_the_model_with_its_sheet_row_and_column
     for page, pl in zip(f["pages"], lines["D1"], strict=True):                # the page text is what is drawn
         assert [_norm(t) for t in page["text"].split()] and _norm(page["text"]) == _norm("".join(ln[4] for ln in pl))
 
-    parts, files = tender_parts(data, tmp_path / "run")
+    parts, files = parts_of(data, tmp_path / "run")
     assert "=== D1 | Mängdförteckning el.xlsx | xlsx | 2 sidor ===" in parts[0]["text"]
     assert first["text"] in parts[0]["text"] and second["text"] in parts[0]["text"] and len(parts) == 1 and files == {}
 
@@ -114,9 +115,9 @@ def test_a_true_quote_from_a_cell_is_kept_and_boxed_on_its_row_and_a_false_one_i
     data, lines, _ = read(tmp_path, {"Mängdförteckning el.xlsx": workbook})
     true, false, hidden = "Vägguttag 2-vägs infällt", "Vägguttag 3-vägs infällt", "Reservkraft ingår inte"
     draft = {"krav": [{"id": "K1", "kind": "arbete", "text": "", "refs": [
-        {"d": "D1", "p": 1, "q": true}, {"d": "D1", "p": 1, "q": false}, {"d": "D1", "p": 1, "q": hidden}]}]}
-    bundle, report, _ = build(draft, data, lines, "test", "2026-01-01T00:00:00+00:00", {}, {})
-    assert bundle["krav"][0]["refs"] == [{"d": "D1", "p": 1, "q": true}, {"d": "D1", "p": 2, "q": hidden}]
+        source(lines, "D1", p, q) for p, q in ((1, true), (1, false), (2, hidden))]}]}
+    bundle, report, _ = built(draft, data, lines)
+    assert bundle["krav"][0]["refs"] == [source(lines, "D1", p, q) for p, q in ((1, true), (2, hidden))]
     assert [(d["ref"]["q"], d["why"]) for d in report["dropped"]] == [(false, "quote not found")]
     [(x, y, w, _)] = resolve_quote(lines["D1"], 1, true) or [[]]
     [cell] = [ln for ln in lines["D1"][0] if ln[4] == f"B3: {true}"]
@@ -137,13 +138,12 @@ def test_a_true_quote_from_a_cell_is_kept_and_boxed_on_its_row_and_a_false_one_i
     assert "unrendered" not in bundle
 
 
-def test_with_mask_amounts_an_amount_in_a_cell_is_masked_and_its_quote_kept_as_printed(tmp_path):
-    data, lines, _ = read(tmp_path, {"Mängdförteckning el.xlsx": workbook}, mask=True)
-    assert "A8: Avtalssumma\tC8: [belopp maskerat] kr" in rows(data["files"][0]["pages"][0])
-    draft = {"krav": [{"id": "K1", "kind": "villkor", "text": "", "refs": [
-        {"d": "D1", "p": 1, "q": f"Avtalssumma C8: {MASK} kr"}]}]}
-    bundle, report, _ = build(draft, data, lines, "test", "2026-01-01T00:00:00+00:00", {}, {})
-    assert bundle["krav"][0]["refs"] == [{"d": "D1", "p": 1, "q": "Avtalssumma C8: 48 500 kr"}]
+def test_a_quote_of_a_masked_amount_in_a_cell_is_kept_as_the_sheet_prints_it(tmp_path):
+    data, lines, _ = read(tmp_path, {"Mängdförteckning el.xlsx": workbook})
+    row = {**source(lines, "D1", 1, "Avtalssumma C8: 48 500 kr"), "q": f"Avtalssumma C8: {MASK} kr"}
+    draft = {"krav": [{"id": "K1", "kind": "villkor", "text": "", "refs": [row]}]}
+    bundle, report, _ = built(draft, data, lines)
+    assert [r["q"] for r in bundle["krav"][0]["refs"]] == ["Avtalssumma\nC8: 48 500 kr"]
     assert report["dropped"] == []
 
 
@@ -155,8 +155,8 @@ def test_a_csv_is_one_sheet_whose_cells_are_addressed_as_in_excel(tmp_path):
         "A1: Dokument\tB1: Beskrivning\tC1: Datum\nA2: E-10-1.pdf\tB2: Plan 1, kraft och belysning\tC2: 2027-01-15\n"
         "A3: E-10-2.pdf"]
     draft = {"flags": [{"id": "F1", "kind": "notering", "title": "", "desc": "", "posts": [], "refs": [
-        {"d": "D1", "p": 1, "q": "Plan 1, kraft och belysning"}, {"d": "D1", "p": 1, "q": "Plan 2, kraft"}]}]}
-    bundle, report, _ = build(draft, data, lines, "test", "2026-01-01T00:00:00+00:00", {}, {})
+        source(lines, "D1", 1, q) for q in ("Plan 1, kraft och belysning", "Plan 2, kraft")]}]}
+    bundle, report, _ = built(draft, data, lines)
     assert [r["q"] for r in bundle["flags"][0]["refs"]] == ["Plan 1, kraft och belysning"]
     assert len(report["dropped"]) == 1 and bundle["docs"][0]["kind"] == "xlsx"
 
@@ -220,24 +220,25 @@ def test_a_sheet_longer_than_a_page_goes_on_over_pages_that_each_start_with_its_
     assert all(0 <= x < x + w <= 100 and 0 <= y < y + h <= 100 for page in lines["D1"] for x, y, w, h, _ in page)
 
 
-def test_a_whole_reading_checks_a_quote_from_a_sheet_against_its_cells(tmp_path, monkeypatch):
-    """run.py from intake to bundle, each request answered by a stand-in for the AI gateway, so no model is asked."""
-    tender, runs = tmp_path / "tender", tmp_path / "runs"
-    tender.mkdir()
-    workbook(tender / "Mängdförteckning el.xlsx")
-    true, false = "Vägguttag 2-vägs infällt", "Vägguttag 3-vägs infällt"
-    answers = {"list-1": {"krav": [{"kind": "arbete", "text": "", "refs": [{"d": "D1", "p": 1, "q": true},
-                                                                          {"d": "D1", "p": 1, "q": false}]}]},
-               "frame": {"sections": []}, "review-a": {"flags": []},
-               "review-b": {"checklist": [], "products": []}, "docs-1": {"docs": [], "form": []},
-               "antal": {"tallies": []}}
-    monkeypatch.setenv("AI_GATEWAY_URL", "https://ai-gateway.test")
-    monkeypatch.setenv("AI_GATEWAY_TOKEN", "token")
-    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout: io.BytesIO(json.dumps({"candidates": [
-        {"content": {"parts": [{"text": json.dumps(answers[req.get_header("X-step")])}]}, "finishReason": "STOP"}]}
-    ).encode()))
-    run([str(tender), "test", "--runs", str(runs), "--run-id", "r1", "--keys", str(tmp_path / "no-keys.json")])
-    bundle = json.loads((runs / "test" / "r1" / "bundle.json").read_text())
-    events = [json.loads(line) for line in (runs / "test" / "r1" / "events.jsonl").read_text().splitlines()]
-    assert bundle["krav"][0]["refs"] == [{"d": "D1", "p": 1, "q": true}]
-    assert [e["found"]["dropped"] for e in events if (e["step"], e["event"]) == ("list-1", "end")] == [1]
+def test_a_whole_reading_checks_a_quote_from_a_sheet_against_its_cells(tmp_path):
+    """Both houses' descriptions and a workbook, D3. The answer quotes a row it prints and the same row misquoted."""
+    workbook(tmp_path / "Mängder.xlsx")
+    files = {f"Hus {i}.pdf": pdf([ref(i)["q"]]) for i in (1, 2)}
+    files["Mängder.xlsx"] = (tmp_path / "Mängder.xlsx").read_bytes()
+    true, false = ({"d": "D3", "p": 1, "line": 9, "endLine": 9, "q": f"B3: Vägguttag {n}-vägs infällt"} for n in (2, 3))
+
+    def answer(step, body):
+        listed = step.startswith("list-")
+        a = reply("list-1" if listed else step, body)
+        shown = re.findall(r"--- D3 sida (\d+)", body["contents"][0]["parts"][1]["text"]) if listed else []
+        if shown:
+            pages = [{"p": int(p), "summary": "Mängder"} for p in shown]
+            a["docs"].append({"id": "D3", "name": "Mängder", "short": "M", "group": "EL", "type": "Mängdförteckning",
+                              "relevant": True, "pages": pages})
+            a["sidor"] += [{"d": "D3", **page, "bild": False, "form": False} for page in pages]
+            a["krav"].append({"cat": "arbete", "text": "Montera vägguttag", "refs": [true, false]})
+        return a
+
+    folder = read_whole(tmp_path / "tender", tmp_path / "hus/one", files, answers(answer))
+    assert json.loads((folder / "bundle.json").read_text())["krav"][0]["refs"] == [true]
+    assert [d["ref"] for d in json.loads((folder / "report.json").read_text())["dropped"]] == [false]

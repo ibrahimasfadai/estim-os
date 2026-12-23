@@ -131,7 +131,7 @@ stops the reading again at no cost until a release repairs it. A section missing
 reading whose requests a release changed after the stop stops again at no cost.
 
 The consumer's [reader](../tools/managed_reader.py) reads a private tender into `runs/<tender>/<run_id>` with the
-[live reader's function](../pipeline/README.md#the-live-reader), and sends every model call through the private
+[reader's function](../pipeline/README.md#the-reader), and sends every model call through the private
 gateway. The 4 MiB JSON limit applies to the prompt and request settings. Each attachment position refers only to the
 verified bytes staged for that call. The worker checks the input or derived file against this attempt's inventory and
 binds its type, position and content to the request fingerprint. There is no shared file lookup.

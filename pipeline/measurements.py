@@ -51,7 +51,7 @@ def fields(tallies, intake, lines):
             f = files[d]
             page = f["pages"][p - 1]
             if (f["kind"] == "pdf" and not page.get("ocr") and not page.get("original")
-                    and not page.get("duplicate_of") and max(page["w"], page["h"]) < INDEX_FROM_PT):
+                    and max(page["w"], page["h"]) < INDEX_FROM_PT):
                 if d not in visible:
                     visible[d] = check.workbook_boxes(lines[d])
                 if field := _field(t, lines[d], visible[d]):

@@ -147,7 +147,7 @@ def invented(body: dict) -> tuple[int, dict]:
         if "--- D1 sida 1" in text:
             result["tallies"].append(dict(what="Uttag hus 1", n=1, how="Angivet", src=ref(1), refs=[], posts=[],
                                           guide=None))
-        result = fast_extract.compact("extract_fast", result, quality=True)
+        result = fast_extract.compact("extract_fast", result)
     return said(result)
 
 
@@ -199,15 +199,13 @@ def embed(body: dict) -> tuple[int, dict]:
                  "usageMetadata": {"promptTokenCount": prompt, "totalTokenCount": prompt}}
 
 
-def in_two(model: Callable[[dict], tuple[int, dict]], again: bool = False) -> Callable[[dict], tuple[int, dict]]:
+def in_two(model: Callable[[dict], tuple[int, dict]]) -> Callable[[dict], tuple[int, dict]]:
     """model, its answer given in two segments as Gemini 4 gives an answer longer than one segment of 65,536 tokens. The
     first holds the first half of the text and ends with the finish reason CONTINUATION and a continuationToken; the
     same request with that token at its top level gets the rest, which ends as the model's answer ends. Each segment
-    counts its own answer. Thinking fills the first segment. The next prompt includes all its decoded tokens.
-    With again, each segment holds the whole text,
-    as a model would that gave each segment as a JSON answer of its own. A second segment that ends with MAX_TOKENS
-    carries a token too, as Gemini's does; like any token this model did not give for the same request as one that
-    continues it, it gets a 400."""
+    counts its own answer. Thinking fills the first segment. The next prompt includes all its decoded tokens. A second
+    segment that ends with MAX_TOKENS carries a token too, as Gemini's does; like any token this model did not give for
+    the same request as one that continues it, it gets a 400."""
     def segment(body: dict) -> tuple[int, dict]:
         body = body.copy()
         token = body.pop("continuationToken", None)
@@ -228,7 +226,7 @@ def in_two(model: Callable[[dict], tuple[int, dict]], again: bool = False) -> Ca
             thinking = min(thinking, usage.get("thoughtsTokenCount", 0) // 2)
         half = {"promptTokenCount": prompt, "candidatesTokenCount": reply, "thoughtsTokenCount": thinking,
                 "totalTokenCount": prompt + reply + thinking}
-        piece = text if again else text[:len(text) // 2] if first else text[len(text) // 2:]
+        piece = text[:len(text) // 2] if first else text[len(text) // 2:]
         if first:
             ends = {"finishReason": "CONTINUATION", "continuationToken": same}
         else:

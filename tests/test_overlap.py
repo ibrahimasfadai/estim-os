@@ -3,14 +3,12 @@ both counts the places they share once. On invented label lists of two A1 sheets
 luminaire LA1 and its sensor SR1 at its right edge, the second prints them at its left edge, and each has rooms of its
 own. Both print a row of three LB2, so the move that lands the most places maps one row on the other."""
 import random
-import sys
 import time
-from pathlib import Path
 
 import pytest
+from reader import built, source
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pipeline.check import build, code_count, drawing_counts, overlaps
+from pipeline.check import code_count, drawing_counts, overlaps
 
 A1, LONG = (2384, 1684), (3370, 1191)
 FIRST = {"LB2": [[20, 30], [30, 30], [40, 30]], "LD1": [[50, 40]], "LA1": [[45, 35], [84.0, 31.0]],
@@ -164,9 +162,9 @@ def test_a_post_over_two_overlapping_sheets_is_marked_by_codes_count_of_the_shar
                          "pages": [{"p": n, "w": A1[0], "h": A1[1], "text": "\n".join(text)} for n in (1, 2)]}]}
     lines = {"D1": [[[10, 10, 20, 2, t] for t in text]] * 2}
     post = {"nr": "1.1", "sec": "1", "name": "Armatur LA1", "q": 4, "unit": "st", "t": 1, "lvl": "R", "refs": [],
-            "qtyRefs": [ref(1, "LA1"), ref(2, "LA1")]}
+            "qtyRefs": [source(lines, "D1", p, "LA1") for p in (1, 2)]}
     labels = {"D1": {"1": FIRST, "2": SECOND}}
     assert overlaps(intake, labels) == OVERLAP
-    bundle, *_ = build({"posts": [post]}, intake, lines, "test", "2026-01-01T00:00:00+00:00", labels, overlap)
+    bundle, *_ = built({"posts": [post]}, intake, lines, labels, overlap)
     assert len(bundle["posts"][0]["qtyRefs"]) == 2
     assert bundle["posts"][0]["lvl"] == lvl

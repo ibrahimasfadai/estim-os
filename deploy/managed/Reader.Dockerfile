@@ -17,7 +17,6 @@ CMD ["gateway"]
 
 FROM services AS consumer
 COPY pipeline/ pipeline/
-COPY app/src/types/bundle.ts app/src/types/
 COPY tools/managed_reader.py tools/
 COPY deploy/managed/consumer.sh .
 ENTRYPOINT ["/bin/sh", "consumer.sh"]

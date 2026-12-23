@@ -21,10 +21,9 @@ a scanned sheet, adds no line. An image file is one such page (image_pages).
 A file that intake does not read, cannot open, or cannot unpack from its zip is listed as unread with why, and the rest
 is read. The file check (file_check) is what code knows of each file before the model reads anything; run.py writes it
 again beside the result.
-The pages of PDFs are read side by side in worker processes (workers): intake hands them the text of every page and
-the pictures the duplicate check compares, and ends; run.py then hands them the other pictures (pictures), which they
-draw while the model reads. A DOCX, a spreadsheet or a picture file is read whole in intake's own process, pictures and
-all.
+Of a PDF intake reads the text and draws only the pages the duplicate check compares; the other pictures are drawn when
+the reader first cites the page or before the result is built (pictures). A DOCX, a spreadsheet or a picture file is
+read whole, pictures and all.
 """
 import bisect
 import csv
@@ -34,20 +33,15 @@ import errno
 import hashlib
 import io
 import lzma
-import multiprocessing
-import os
 import re
 import shutil
 import tempfile
-import threading
-import time
 import unicodedata
 import warnings
 import zipfile
 import zlib
 from collections import Counter, defaultdict
 from collections.abc import Collection
-from concurrent.futures import Executor, Future, ProcessPoolExecutor
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
@@ -66,7 +60,6 @@ A3_LONG_SIDE_PT = 1191   # a page larger than this is a drawing in the request; 
 INDEX_FROM_PT = 1190     # code counts labels on each page of A3 or larger; A3, 1190.55 pt, is stored as 1190 or 1191
 LEGEND_GAP, LEGEND_TEXT = 3, 9   # see _legend
 LABEL = re.compile(r"^(?=.*[A-Za-zÅÄÖåäö])(?=.*\d)[A-Za-zÅÄÖåäö0-9/.\-]{2,8}$")
-AMOUNT = re.compile(r"\d{1,3}(?:[ \u00a0]\d{3})+(?:,\d\d)?(?= ?kr)")
 MASK = "[belopp maskerat]"
 PAGE_PX, DRAWING_PX, THUMB_PX = 1400, 4000, 180     # page width, drawing long side, thumb width
 COPY_CHECK_PX, COPY_MAX_GREY = 256, 32
@@ -83,7 +76,7 @@ SHEET_GROUP = re.compile(r"(?<=\d)\s+(?=\d{3}(?!\d))")
 SHEET_ADDRESS = re.compile(r"^[A-Z]{1,3}[1-9][0-9]{0,6}:(?= |$)", re.M)
 READ = ("pdf", "docx", "xlsx", "csv", "image")     # the kinds intake reads into pages and lines
 ZIP_ROOM = 4 << 30     # what a tender's zips unpack to at most, together: what an upload may hold (api/reading.py)
-PAGES_PER_TASK = 4     # a worker reads or draws this many pages of a PDF at a time
+PAGES_AT_ONCE = 4     # pages of a PDF read or drawn before it is closed
 # What a damaged zip raises as one of its files is unpacked, and the errno of an OSError that is the zip's own: none (a
 # broken bzip2 stream), EINVAL (a file whose header lies before the zip's first byte) or a name the disk cannot hold.
 ZIP_ERRORS = (zipfile.BadZipFile, NotImplementedError, RuntimeError, zlib.error, lzma.LZMAError, EOFError, OSError)
@@ -401,7 +394,7 @@ def quality_labels(page: dict, lines: list, found: dict) -> dict:
     return {t: points for t, points in out.items() if points}
 
 
-def labels(data: dict, *, quality_lines: dict | None = None) -> dict:
+def labels(data: dict, lines: dict) -> dict:
     """Code's label index, {doc: {page: {label: [[x, y], ...]}}}, as b/labels.json holds it: on each page of A3 or
     larger, the runs _labels finds but the rows of a legend, with a label printed over other text in place of its run
     (_overprinted). A page of A3 or larger that is no PDF page has none. It reads each PDF again at the path intake.json
@@ -422,8 +415,7 @@ def labels(data: dict, *, quality_lines: dict | None = None) -> dict:
                 tp = page.get_textpage()
                 runs = _runs(tp, frame)
                 found = _labels(_overprinted(page, tp, frame, runs), frame, _legend(runs))
-                if quality_lines is not None:
-                    found = quality_labels(pg, quality_lines[f["id"]][pg["p"] - 1], found)
+                found = quality_labels(pg, lines[f["id"]][pg["p"] - 1], found)
             doc[str(pg["p"])] = found
         if pdf:
             pdf.close()
@@ -450,67 +442,25 @@ def _notes(page, frame: _Frame):
     return out
 
 
-def workers(count: int | None = None) -> Executor:
-    """The worker processes that read and draw the pages of PDFs: count, else ESTIM_INTAKE_WORKERS for a measurement,
-    else one per processor thread of this machine. Each starts as a new process, as on macOS, so the Linux server runs
-    the same way; each opens a PDF itself, as pdfium is not safe on threads. One worker is the process that asks for a
-    result. Leaving the pool waits for what its worker processes were handed."""
-    count = count or int(os.environ.get("ESTIM_INTAKE_WORKERS") or os.cpu_count() or 1)
-    if count == 1:
-        return _Here()
-    return ProcessPoolExecutor(count, multiprocessing.get_context("spawn"), _worker, (os.getpid(),))
+def pdf_pages(path: Path, doc: str, b: Path):
+    """The text of a PDF. The pictures of what was read before under this id are removed: they are drawn again."""
+    read = []
+    try:
+        pdf = pdfium.PdfDocument(str(path))
+        n = len(pdf)
+        pdf.close()
+        for k in range(0, n, PAGES_AT_ONCE):
+            read += _pdf_text(path, k, min(n, k + PAGES_AT_ONCE))
+    except pdfium.PdfiumError as e:
+        raise Unreadable(str(e)) from None
+    for folder in ("pages", "thumbs"):
+        for old in (b / folder).glob(f"{doc}-*.webp"):
+            old.unlink()
+    return [entry for entry, _ in read], [lines for _, lines in read], False
 
 
-class _Here(Executor):
-    """The process that asks for a result as its one worker: each call runs when its result is asked for, so a PDF is
-    read when intake keeps it and a picture is drawn when a preview or the final check needs it."""
-
-    def submit(self, fn, /, *args, **kwargs):
-        return _Later(lambda: fn(*args, **kwargs))
-
-
-class _Later(Future):
-    def __init__(self, call):
-        super().__init__()
-        self.call = call
-
-    def start(self):
-        """A single-worker preview can advance this task. Report any drawing error at the normal check."""
-        if not self.done():
-            try:
-                self.result()
-            except Exception as e:
-                self.set_exception(e)
-
-    def result(self, timeout=None):
-        if not self.done():
-            self.set_result(self.call())
-        return super().result(timeout)
-
-
-def _worker(parent: int) -> None:
-    """A worker ends itself once the process that started it is gone: run.py's cancel ends that process at once and
-    leaves its workers to end on their own."""
-    def watch():
-        while os.getppid() == parent:
-            time.sleep(0.2)
-        os._exit(1)
-    threading.Thread(target=watch, daemon=True).start()
-
-
-def pdf_pages(path: Path, pool: Executor) -> list[Future]:
-    """The text pass of a PDF: its pages handed to the workers PAGES_PER_TASK at a time, each future giving its pages in
-    order as (entry, lines) (_pdf_text). It is opened here only to count its pages, so a PDF that does not open raises
-    PdfiumError here."""
-    pdf = pdfium.PdfDocument(str(path))
-    n = len(pdf)
-    pdf.close()
-    return [pool.submit(_pdf_text, path, k, min(n, k + PAGES_PER_TASK), TESSDATA) for k in range(0, n, PAGES_PER_TASK)]
-
-
-def _pdf_text(path: Path, first: int, last: int, tessdata: Path) -> list[tuple[dict, list]]:
-    """Pages first to last - 1 of a PDF, read in a worker: each page's entry in intake.json and its lines. tessdata is
-    the Tesseract model of the process that started the worker."""
+def _pdf_text(path: Path, first: int, last: int) -> list[tuple[dict, list]]:
+    """Pages first to last - 1 of a PDF: each page's entry in intake.json and its lines."""
     pdf = pdfium.PdfDocument(str(path))
     out = []
     for i in range(first, last):
@@ -530,7 +480,7 @@ def _pdf_text(path: Path, first: int, last: int, tessdata: Path) -> list[tuple[d
             entry["text"] = "\n".join([entry["text"]] + [ln[4] for ln in notes])
         else:
             picture = page.render(scale=OCR_DPI / 72, grayscale=True).to_pil()  # pyright: ignore[reportArgumentType]
-            read = [ln for ln in _ocr_lines(picture, tessdata) if 2 * _under(ln, printed) < ln[2] * ln[3]]
+            read = [ln for ln in _ocr_lines(picture, TESSDATA) if 2 * _under(ln, printed) < ln[2] * ln[3]]
             out.append((entry, printed + read))
             head = [entry["text"]] if chars else []
             entry["text"], entry["ocr"] = "\n".join(head + [ln[4] for ln in notes + read]), True
@@ -539,7 +489,7 @@ def _pdf_text(path: Path, first: int, last: int, tessdata: Path) -> list[tuple[d
 
 
 def _pdf_pictures(path: Path, doc: str, pages: list[int], b: Path) -> None:
-    """The pictures of these pages of a PDF, drawn in a worker (_images)."""
+    """The pictures of these pages of a PDF (_images)."""
     pdf = pdfium.PdfDocument(str(path))
     for p in pages:
         page = pdf[p - 1]
@@ -549,37 +499,18 @@ def _pdf_pictures(path: Path, doc: str, pages: list[int], b: Path) -> None:
     pdf.close()
 
 
-def _draw_missing(pool: Executor, b: Path, pdfs: dict[str, tuple[Path, list[int]]], deferred=None,
-                  cited=None) -> list[Future]:
-    """Each page of each PDF {doc: (path, pages)} whose picture or thumb b lacks, handed to the workers PAGES_PER_TASK
-    pages at a time: each future ends when its pages are drawn. A picture in b is of the file whose text is kept: intake
-    removes the pictures of a PDF before it keeps the text it read again."""
-    missing = {doc: (path, [p for p in pages if not all((b / folder / f"{doc}-{p}.webp").is_file()
-                                                        for folder in ("pages", "thumbs"))])
-               for doc, (path, pages) in pdfs.items()}
-    tasks = []
-    for doc, (path, pages) in missing.items():
-        for k in range(0, len(pages), PAGES_PER_TASK):
-            group = pages[k:k + PAGES_PER_TASK]
-            task = pool.submit(_pdf_pictures, path, doc, group, b)
-            if deferred is not None and isinstance(task, _Later):
-                deferred.update({(doc, p): task.start for p in group})
-            if cited is not None:
-                cited.update({(doc, p): task.result for p in group})
-            tasks.append(task)
-    return tasks
-
-
-def _pdfs(files: list[dict]) -> dict[str, tuple[Path, list[int]]]:
-    """Each PDF of intake.json's files, {doc: (path, pages)}."""
-    return {f["id"]: (Path(f["path"]), [pg["p"] for pg in f["pages"]]) for f in files if f["kind"] == "pdf"}
-
-
-def pictures(pool: Executor, run: Path, data: dict, deferred=None, *, cited=None) -> list[Future]:
-    """The pictures of the PDF pages that run/b lacks, handed to the workers to be drawn while the model reads: each
-    future ends when its pages are drawn, or raises why one cannot be. Intake drew those the duplicate check compares;
-    a cut or a cancel may have left others undrawn, so a continued run draws those too."""
-    return _draw_missing(pool, run / "b", _pdfs(data["files"]), deferred, cited)
+def pictures(b: Path, files: list[dict], only: Collection[tuple[str, int]] | None = None) -> None:
+    """Draw each page of the PDFs among intake.json's files whose picture or thumb b lacks, of the pages only names when
+    it is given. A picture in b is of the file whose text is kept: intake removes the pictures of a PDF it reads
+    again."""
+    for f in files:
+        if f["kind"] != "pdf":
+            continue
+        doc, numbers = f["id"], [pg["p"] for pg in f["pages"]]
+        missing = [p for p in numbers if (only is None or (doc, p) in only) and not all(
+            (b / folder / f"{doc}-{p}.webp").is_file() for folder in ("pages", "thumbs"))]
+        for k in range(0, len(missing), PAGES_AT_ONCE):
+            _pdf_pictures(Path(f["path"]), doc, missing[k:k + PAGES_AT_ONCE], b)
 
 
 class Unreadable(Exception):
@@ -713,14 +644,14 @@ def _private_format(fmt: str) -> bool:
     return SHEET_UNIT.search("".join(shown)) is not None
 
 
-def _workbook(raw: bytes, typed: bool):
+def _workbook(raw: bytes):
     """(name, hidden, rows) of each sheet with content, a row as (hidden, [(address, text, private)]) of cells with
     text. Read from the bytes, so that a workbook saved under the old .xls name opens too."""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")       # openpyxl warns about the styles and extensions it does not read
         try:
             wb = openpyxl.load_workbook(io.BytesIO(raw), data_only=True)
-            private = workbook.private_cells(raw, _private_format) if typed else [set() for _ in wb.worksheets]
+            private = workbook.private_cells(raw, _private_format)
         except MemoryError:
             raise                           # this machine's fault, not the file's
         except Exception as e:
@@ -799,14 +730,14 @@ def _fit(text: str, font, room: float, *, workbook: bool = True) -> list[str]:
     return out + ([cur] if cur else [])
 
 
-def sheet_pages(path: Path, doc: str, b: Path, *, typed: bool = False):
+def sheet_pages(path: Path, doc: str, b: Path):
     """A spreadsheet drawn on plain pages: each sheet from a new page, and each page starts with the sheet's name.
     Then the sheet's rows with text in order, each cell as its address and the text Excel shows, so the sheet, the row
     and the column of every text can be read on the page and in its text. A row too wide for the page goes on over
     the next lines. A hidden sheet or row is read like the rest and says that it is hidden. An empty cell draws
     nothing. The page text holds a line per drawn line, its cells apart by a tab."""
-    sheets = _csv(path) if path.suffix.lower() == ".csv" else _workbook(path.read_bytes(), typed)
-    entries, lines = _sheet_boxes(sheets, typed)
+    typed = path.suffix.lower() != ".csv"
+    entries, lines = _sheet_boxes(_workbook(path.read_bytes()) if typed else _csv(path), typed)
     _draw(lines, doc, b)
     return entries, lines, False
 
@@ -861,15 +792,8 @@ def _sheet_boxes(sheets, typed: bool):
 
 
 def whole_cells(file: dict, boxes: list) -> list:
-    """Return original addresses for single-box labels. Older intakes need the unchanged workbook as proof."""
+    """Return original addresses for single-box labels."""
     pages = file["pages"]
-    if not any("whole_cells" in p for p in pages):
-        try:
-            pages, original = _sheet_boxes(_workbook(workbook.verified_bytes(file), True), True)
-        except (OSError, Unreadable) as error:
-            raise ValueError("cannot verify original workbook cell boundaries") from error
-        if original != boxes:
-            raise ValueError("workbook boxes differ from intake")
     for page, lines in zip(pages, boxes, strict=True):
         if not isinstance(page.get("whole_cells"), list) or len(page["whole_cells"]) != len(lines):
             raise ValueError("incomplete workbook cell index")
@@ -1002,72 +926,38 @@ def _unread(path: Path) -> tuple[str, str]:
                                   + "; intake reads PDF, DOCX, XLSX, CSV and pictures")
 
 
-def intake(root: Path, run: Path, mask: bool, pool: Executor, *, integrated: bool = False) -> dict:
-    """The tender read in passes, with the workers of pool. The text: each PDF's pages in the workers, side by side,
-    and each other file whole in this process, pictures and all. Then the pictures of the PDF pages the duplicate check
-    compares, and the duplicate check. The pictures of the other PDF pages are left to pictures. What is made of each
-    file is kept in run/intake/<doc>.json, of a PDF once its lines are written and of another file once its pictures
-    are too. So an intake that is cut goes on at the file it was reading, and draws only the PDF pictures that are
-    missing; a record of other bytes is read again. An intake that fails cancels each text task no worker has started,
-    so the run ends without reading the pages left."""
+def intake(root: Path, run: Path) -> dict:
+    """The tender read file by file: the text of a PDF, and every other file with its pictures. Then the pictures of the
+    PDF pages the duplicate check compares, and the duplicate check. The pictures of the other PDF pages are left to
+    pictures. What is made of each file is kept in run/intake/<doc>.json once its lines are written, and its pictures
+    if it is no PDF. So an intake that is cut goes on at the file it was reading, and draws only the PDF pictures that
+    are missing; a record of other bytes is read again."""
     b, kept = run / "b", run / "intake"
     found = []
     _collect(root, run, found)
-    files, seen_file, ids = [], {}, 0
-    made, reading = {}, {}     # what is made of each file; each PDF the workers read, {doc: (path, sha, parts)}
-    try:
-        for rel, path, unread in found:
-            sha = _sha256(path)
-            f = {"name": rel, "path": str(path), "sha256": sha, "bytes": path.stat().st_size}
-            files.append(f)
-            if sha in seen_file and not unread:      # a file _collect gives a reason is never a copy, nor copied
-                f["duplicate_of"] = seen_file[sha]
-                f["kind"], f["pages"] = "duplicate", []
-                continue
-            ids += 1
-            f["id"] = f"D{ids}"
-            if not unread:
-                seen_file[sha] = f["id"]
-            kind, reader = _reader(path)
-            if unread or reader is None:
-                f["kind"], f["pages"] = "unread", []
-                f["reason"], f["why"] = unread or _unread(path)
-                continue
-            f["kind"] = kind
-            # Never stamp an interrupted older workbook read as having the new typed positions.
-            record = kept / f"{f['id']}.json"
-            old = load(record) if record.is_file() else {}
-            typed = integrated and kind == "xlsx"
-            reusable = (old.get("workbook_version") == workbook.WORKBOOK_VERSION if typed
-                        else kind != "xlsx" or old.get("xlsx_currency"))
-            if old.get("sha256") == sha and reusable:
-                made[f["id"]] = old
-            elif kind != "pdf":
-                made[f["id"]] = _read(reader, path, f["id"], sha, b, record, typed)
-            else:
-                try:
-                    reading[f["id"]] = (path, sha, pdf_pages(path, pool))
-                except pdfium.PdfiumError as e:
-                    made[f["id"]] = {"sha256": sha, "why": _why(e, path)}
-                    save(record, made[f["id"]])
-        for doc, (path, sha, parts) in reading.items():
-            try:
-                read = [page for part in parts for page in part.result()]
-            except pdfium.PdfiumError as e:
-                made[doc] = {"sha256": sha, "why": _why(e, path)}
-                save(kept / f"{doc}.json", made[doc])
-                continue
-            for folder in ("pages", "thumbs"):       # the pictures of what was read before under this id
-                for old in (b / folder).glob(f"{doc}-*.webp"):
-                    old.unlink()
-            save(b / "lines" / f"{doc}.json", [lines for _, lines in read])
-            made[doc] = {"sha256": sha, "pages": [entry for entry, _ in read], "approx": False}
-            save(kept / f"{doc}.json", made[doc])
-    except BaseException:
-        for _, _, parts in reading.values():     # a failed intake reads no page it has not started
-            for part in parts:
-                part.cancel()
-        raise
+    files, seen_file, ids, made = [], {}, 0, {}
+    for rel, path, unread in found:
+        sha = _sha256(path)
+        f = {"name": rel, "path": str(path), "sha256": sha, "bytes": path.stat().st_size}
+        files.append(f)
+        if sha in seen_file and not unread:      # a file _collect gives a reason is never a copy, nor copied
+            f["duplicate_of"] = seen_file[sha]
+            f["kind"], f["pages"] = "duplicate", []
+            continue
+        ids += 1
+        f["id"] = f"D{ids}"
+        if not unread:
+            seen_file[sha] = f["id"]
+        kind, reader = _reader(path)
+        if unread or reader is None:
+            f["kind"], f["pages"] = "unread", []
+            f["reason"], f["why"] = unread or _unread(path)
+            continue
+        f["kind"] = kind
+        record = kept / f"{f['id']}.json"
+        old = load(record) if record.is_file() else {}
+        same = old.get("sha256") == sha and old.get("workbook_version") == workbook.WORKBOOK_VERSION
+        made[f["id"]] = old if same else _read(reader, path, f["id"], sha, b, record)
     manifest = {}
     for f in files:
         if (m := made.get(f.get("id"))) is None:
@@ -1080,18 +970,13 @@ def intake(root: Path, run: Path, mask: bool, pool: Executor, *, integrated: boo
         manifest[f["id"]] = {"pages": len(f["pages"]), "ar": [round(p["h"] / p["w"], 4) for p in f["pages"]],
                              "lines": True, **({"approx": True} if approx else {}), **({"ocr": ocr} if ocr else {})}
     pages = [((f["id"], pg["p"]), pg) for f in files for pg in f["pages"]]
-    if mask:
-        for _, pg in pages:
-            pg["text"] = AMOUNT.sub(MASK, pg["text"])
     key = {page: hashlib.sha256(re.sub(r"\s+", " ", pg["text"]).encode()).hexdigest() for page, pg in pages}
     sharing = {}
     for page, pg in pages:
         sharing.setdefault(key[page], []).append((page, len(pg["text"]) > 200))
     compared = {page for group in sharing.values() if len(group) > 1 and any(long for _, long in group)
                 for page, _ in group}      # each page the duplicate check may draw on
-    for part in _draw_missing(pool, b, {doc: (path, [p for p in ps if (doc, p) in compared])
-                                        for doc, (path, ps) in _pdfs(files).items()}):
-        part.result()
+    pictures(b, files, compared)
     seen_page = {}
     for page, pg in pages:
         earlier = seen_page.setdefault(key[page], [])
@@ -1100,8 +985,8 @@ def intake(root: Path, run: Path, mask: bool, pool: Executor, *, integrated: boo
             pg["duplicate_of"] = f"{orig[0]} p{orig[1]}"
         else:
             earlier.append(page)
-    data = {"root": str(root), "masked": mask, "files": files}
-    if integrated and any(f["kind"] == "xlsx" for f in files):
+    data = {"root": str(root), "files": files}
+    if any(f["kind"] == "xlsx" for f in files):
         data["workbook_version"] = workbook.WORKBOOK_VERSION
     save(b / "manifest.json", {"id": run.parent.name, "docs": manifest})
     save(run / "files.json", file_check(data))
@@ -1110,19 +995,16 @@ def intake(root: Path, run: Path, mask: bool, pool: Executor, *, integrated: boo
     return data
 
 
-def _read(reader, path: Path, doc: str, sha: str, b: Path, record: Path, typed: bool) -> dict:
-    """What the reader made of a whole file in this process: its pages and whether they are approximate, or why it
-    cannot be opened, kept in record once the file's lines and images are written."""
+def _read(reader, path: Path, doc: str, sha: str, b: Path, record: Path) -> dict:
+    """What the reader made of a file: its pages and whether they are approximate, or why it cannot be opened, kept in
+    record once the file's lines, and the images it draws, are written."""
+    made = {"sha256": sha, "workbook_version": workbook.WORKBOOK_VERSION}
     try:
-        pages, lines, approx = reader(path, doc, b, typed=True) if typed else reader(path, doc, b)
+        pages, lines, approx = reader(path, doc, b)
         save(b / "lines" / f"{doc}.json", lines)
-        made = {"sha256": sha, "pages": pages, "approx": approx}
+        made |= {"pages": pages, "approx": approx}
     except Unreadable as e:
-        made = {"sha256": sha, "why": _why(e, path)}
-    if typed:
-        made = {**made, "workbook_version": workbook.WORKBOOK_VERSION}
-    elif reader is sheet_pages and path.suffix.lower() != ".csv":
-        made = {**made, "xlsx_currency": True}
+        made["why"] = _why(e, path)
     save(record, made)
     return made
 

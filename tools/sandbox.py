@@ -1,4 +1,4 @@
-"""Read a tender with the live reader alone: no database, API, gateway or network.
+"""Read a tender with the reader alone: no database, API, gateway or network.
 
 .venv/bin/python tools/sandbox.py <tender folder, or a stored run folder> <new run folder>
 

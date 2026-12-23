@@ -3,10 +3,8 @@ Firestore, the metadata server and Vertex AI answer through urlopen, so no test 
 worst costs of the test's request, WORST, so no test names an amount."""
 import base64
 import contextlib
-import email.message
 import hashlib
 import http.client
-import io
 import json
 import os
 import re
@@ -15,21 +13,16 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.error
 import urllib.request
-import urllib.response
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-import pypdfium2 as pdfium
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-PAUSE = time.sleep                                         # the real one, for a test that patches the reader's
 sys.path.insert(0, str(ROOT))
 from ai_gateway import fake, serve  # noqa: E402
 from ai_gateway.fake import Cloud  # noqa: E402
-from pipeline import read  # noqa: E402
 
 BUCKET = "p-ai-gateway-files"
 MODEL = "gemini-4-neon"
@@ -211,31 +204,6 @@ def store_down_after_one_write(cloud: Cloud, monkeypatch):
     monkeypatch.setattr(cloud, "handle", handle)
 
 
-def reader(cloud: Cloud, d: serve.Gateway, monkeypatch, sleep, files: dict | None = None) -> tuple[read.Vertex, list]:
-    """The reader's Vertex for a reading of files, talking to gateway d, its waits going to sleep; and the requests it
-    sends, each a step or, for a file, its method and path."""
-    sent = []
-
-    def through(req, timeout=None):
-        if not req.full_url.startswith("https://ai-gateway.test/"):
-            return cloud.urlopen(req, timeout)
-        sent.append(req.get_header("X-step") or f"{req.get_method()} {req.full_url.removeprefix('https://ai-gateway.test')}")
-        status, headers, out = d.handle(req.get_method(), req.full_url.removeprefix("https://ai-gateway.test"),
-                                        dict(req.header_items()), given(req.data or b""))
-        message = email.message.Message()
-        for k, v in headers.items():
-            message[k] = v
-        if status >= 400:
-            raise urllib.error.HTTPError(req.full_url, status, "", message, io.BytesIO(out))
-        return urllib.response.addinfourl(io.BytesIO(out), message, req.full_url, status)
-
-    monkeypatch.setattr(urllib.request, "urlopen", through)
-    monkeypatch.setattr(read.time, "sleep", sleep)
-    monkeypatch.setenv("AI_GATEWAY_URL", "https://ai-gateway.test")
-    monkeypatch.setenv("AI_GATEWAY_TOKEN", "caller-token")
-    return read.Vertex("brf-test/r1", files), sent
-
-
 def sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
@@ -262,22 +230,12 @@ def file_route(d: serve.Gateway, method: str, name: str, raw: bytes = b"", token
     return d.handle(method, f"/files/{name}", {"Authorization": f"Bearer {token}"}, given(raw))
 
 
-def side_by_side_posts(vertex: read.Vertex, body: dict, n: int) -> list:
-    got = []
-    threads = [threading.Thread(target=lambda i=i: got.append(vertex.post(body, f"posts-{i}", MODEL)))
-               for i in range(n)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    return got
-
-
-def side_by_side(cloud: Cloud, d: serve.Gateway, monkeypatch, n: int, read_together: str = TODAY) -> list:
-    """n readers ask gateway d at once. Firestore gives each reader its first read of the counts in read_together only
-    once all n have read them, so all decide on the same counts. The model holds each answer until a reader is told to
-    wait, so the holds of the first requests are in place when the others ask. What each reader got, an answer or its
-    Stop."""
+def side_by_side(cloud: Cloud, d: serve.Gateway, monkeypatch, n: int, read_together: str = TODAY
+                 ) -> list[tuple[int, str]]:
+    """n callers ask gateway d at once, and one told to wait asks again. Firestore gives each caller its first read of
+    the counts in read_together only once all n have read them, so all decide on the same counts. The model holds each
+    answer until a caller is told to wait, so the holds of the first requests are in place when the others ask. The
+    status each caller got in the end and what it was told."""
     gate, got, used = threading.Event(), [], []
     together, arrived, handle = threading.Barrier(n), set(), cloud.handle
     answer = cloud.model
@@ -296,20 +254,14 @@ def side_by_side(cloud: Cloud, d: serve.Gateway, monkeypatch, n: int, read_toget
         return answer(body)
 
     monkeypatch.setattr(cloud, "handle", arriving)
-
-    def wait(seconds):
-        assert seconds == serve.WAIT
-        gate.set()
-        PAUSE(0.01)
-
     cloud.model = held
-    vertex, _ = reader(cloud, d, monkeypatch, wait)
 
     def one(step):
-        try:
-            got.append(vertex.post(BODY, step, MODEL))
-        except read.Stop as e:
-            got.append(e)
+        while (reply := ask(d, step=step))[1].get("Retry-After"):
+            assert reply[1]["Retry-After"] == str(serve.WAIT)
+            gate.set()
+            time.sleep(0.01)
+        got.append((reply[0], reply[2].decode()))
 
     threads = [threading.Thread(target=one, args=(f"posts-{i}",)) for i in range(n)]
     for t in threads:
@@ -321,12 +273,17 @@ def side_by_side(cloud: Cloud, d: serve.Gateway, monkeypatch, n: int, read_toget
     return got
 
 
+def refused(got: list[tuple[int, str]]) -> list[str]:
+    """The first sentence of each refusal among what side_by_side's callers got."""
+    return [said.split(".")[0] for status, said in got if status == 429]
+
+
 def test_requests_held_back_only_by_each_others_holds_all_get_through(cloud, monkeypatch):
     """Four requests start together and the day has room for two worst cases, while little is spent. The two that do
     not fit beside the others' holds are told to wait, not refused, and get through once those are answered."""
     d = gateway(day=2.5)
     got = side_by_side(cloud, d, monkeypatch, 4)
-    assert all(isinstance(g, dict) for g in got) and len(got) == 4
+    assert [status for status, _ in got] == [200] * 4
     assert kept(cloud)["spent_usd"] == pytest.approx(WORST) == pytest.approx(counted(cloud))    # four of a quarter
     assert not any(kept(cloud, n).get("refused") for n in cloud.docs if "/lines/" in n)
 
@@ -336,8 +293,8 @@ def test_a_request_that_cannot_fit_beside_what_is_spent_is_refused_and_the_limit
     two are spent it cannot fit at all, so the AI gateway refuses it as its own. The real cost stays under the limit."""
     cloud.model = model(answer=MOST)
     got = side_by_side(cloud, gateway(day=2.4), monkeypatch, 3)
-    assert sum(isinstance(g, dict) for g in got) == 2
-    assert [str(g).split(".")[0] for g in got if isinstance(g, read.Stop)] == ["Model requests are closed for today"]
+    assert sorted(status for status, _ in got) == [200, 200, 429]
+    assert refused(got) == ["Model requests are closed for today"]
     assert kept(cloud)["spent_usd"] == pytest.approx(2 * WORST) == pytest.approx(counted(cloud))
 
 
@@ -347,45 +304,22 @@ def test_a_request_whose_worst_case_reaches_the_limits_exactly_is_answered(cloud
     assert ask(gateway(day=1, month=1))[0] == 200
 
 
-def test_a_wait_holds_no_amount_and_the_reader_stops_when_a_hold_never_frees(cloud, monkeypatch):
-    """The AI gateway's wait is a plain 429 with Retry-After and no number but that. The reader waits it out without
-    counting tries, gets through when the request under way is answered, and stops when a hold never frees."""
-    d, inside, release, answer = gateway(day=1.6), threading.Event(), threading.Event(), cloud.model
+def test_a_wait_says_when_to_ask_again_and_holds_no_amount(cloud):
+    """The AI gateway's wait is a plain 429 with Retry-After and no number but that. Once the request under way is
+    answered, the same request fits."""
+    d, got, answer = gateway(day=1.6), [], cloud.model
 
     def under_way(body):
-        inside.set()
-        release.wait(5)
+        cloud.model = answer
+        got.append(ask(d))
         return answer(body)
 
     cloud.model = under_way
-    first = threading.Thread(target=ask, args=(d,), kwargs={"step": "under way"})
-    first.start()
-    inside.wait(5)
-    cloud.model = answer
-    status, headers, said = ask(d)
+    assert ask(d, step="under way")[0] == 200
+    [(status, headers, said)] = got
     assert status == 429 and "X-AI-Gateway" not in headers and headers["Retry-After"] == str(serve.WAIT)
     assert not any(ch.isdigit() for ch in said.decode())
-    slept = []
-
-    def wait(seconds):
-        slept.append(seconds)
-        if len(slept) == read.TRIES + 2:                 # more waits than tries, then the request under way is answered
-            release.set()
-            first.join()
-
-    vertex, sent = reader(cloud, d, monkeypatch, wait)
-    assert vertex.post(BODY, "frame", MODEL)["usageMetadata"] == usage(100) and len(sent) == read.TRIES + 3
-    dead_hold(cloud, d)                                  # the gateway's clock stands still, so it never lapses
-    slept.clear()
-
-    def endless(seconds):
-        slept.append(seconds)
-        assert sum(slept) <= 2 * read.WAITING
-
-    vertex, _ = reader(cloud, d, monkeypatch, endless)
-    with pytest.raises(read.Stop) as stopped:
-        vertex.post(BODY, "posts-1", MODEL)
-    assert sum(slept) == read.WAITING and "a hold may be stuck" in str(stopped.value)
+    assert ask(d)[0] == 200
 
 
 def test_a_hold_whose_request_never_settled_stops_making_callers_wait_after_the_lapse_time(cloud):
@@ -474,7 +408,7 @@ def test_a_failed_give_back_leaves_no_room_held(cloud, monkeypatch, told):
 
 
 def test_side_by_side_requests_still_cannot_both_pass_a_limit_when_they_find_a_lapsed_hold(cloud, monkeypatch):
-    """Four readers ask at once, after a hold has lapsed, with room for one worst case at a time. However many find the
+    """Four callers ask at once, after a hold has lapsed, with room for one worst case at a time. However many find the
     lapsed hold, it is counted once. Each request holds only on counts that no other request changed since it read
     them, so no two pass the limit together: three are answered one after another, and the last no longer fits beside
     what is spent and is refused."""
@@ -483,8 +417,8 @@ def test_side_by_side_requests_still_cannot_both_pass_a_limit_when_they_find_a_l
     dead_hold(cloud, d)
     clock.at = NOON + LONGEST
     got = side_by_side(cloud, d, monkeypatch, 4)
-    assert sum(isinstance(g, dict) for g in got) == 3
-    assert [str(g).split(".")[0] for g in got if isinstance(g, read.Stop)] == ["Model requests are closed for today"]
+    assert sorted(status for status, _ in got) == [200, 200, 200, 429]
+    assert refused(got) == ["Model requests are closed for today"]
     assert [step for step, x in lines(cloud).items() if x.get("lapsed")] == ["dead"]
     assert kept(cloud)["spent_usd"] == pytest.approx(WORST + 3 * WORST / 4) == pytest.approx(counted(cloud))
 
@@ -494,7 +428,7 @@ def test_requests_side_by_side_that_all_fit_are_all_answered_while_firestore_tak
     whenever another request's hold or count is written between its read and its write; it reads again until it holds,
     and none is told to wait."""
     handle = cloud.handle
-    monkeypatch.setattr(cloud, "handle", lambda method, url, body: PAUSE(0.002) or handle(method, url, body))
+    monkeypatch.setattr(cloud, "handle", lambda method, url, body: time.sleep(0.002) or handle(method, url, body))
     d, got = gateway(day=100), []
     threads = [threading.Thread(target=lambda: got.append(ask(d)[0])) for _ in range(16)]
     for t in threads:
@@ -511,7 +445,7 @@ def test_side_by_side_requests_on_either_side_of_midnight_still_cannot_both_pass
     first = iter([datetime(2026, 12, 12, 22, 59, 59, tzinfo=UTC)])
     d = gateway(month=1.5, clock=lambda: next(first, datetime(2026, 12, 12, 23, 0, 1, tzinfo=UTC)))
     got = side_by_side(cloud, d, monkeypatch, 2, read_together=MONTH)
-    assert len(got) == 2 and all(isinstance(g, dict) for g in got)
+    assert [status for status, _ in got] == [200, 200]
 
 
 def test_each_kind_of_token_is_counted_at_its_own_price(cloud):
@@ -713,68 +647,12 @@ def test_the_page_shows_the_counts_and_the_owner_pauses_resumes_and_raises_today
     assert [ask(d)[0], ask(d)[0], ask(d)[0]] == [200, 200, 429]
 
 
-def test_the_reader_stops_on_the_ai_gateways_own_refusal_and_tries_googles_429_again(cloud, monkeypatch):
-    """The reader's Vertex, talking to this gateway: the AI gateway's refusal stops it with the AI gateway's words after
-    one request, and Google's 429 that the AI gateway passes through is waited out and tried again."""
-    d, slept = gateway(), []
-    vertex, sent = reader(cloud, d, monkeypatch, slept.append)
-    owner(d, "POST", "/pause")
-    with pytest.raises(read.Stop) as stopped:
-        vertex.post(BODY, "krav", MODEL)
-    assert str(stopped.value).startswith("The owner has paused model requests.") and sent == ["krav"]
-    owner(d, "POST", "/resume")
-    busy = iter([(429, {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED"}})])
-    answer = cloud.model
-    cloud.model = lambda body: next(busy, None) or answer(body)
-    assert vertex.post(BODY, "frame", MODEL)["usageMetadata"] == usage(100)
-    assert sent == ["krav", "frame", "frame"] and len(slept) == 1
-
-
 @pytest.mark.parametrize("how", ["countTokens", "generateContent"])
 @pytest.mark.parametrize("code", [401, 403])
-def test_googles_refusal_of_the_ai_gateways_account_stops_the_reader_as_the_providers_not_as_a_bad_request(
-        cloud, monkeypatch, code, how):
-    """Google refuses the AI gateway's account, and the AI gateway passes its answer on unchanged, as the live one does:
-    the reader stops after one request with the reason provider, apart from a bad request of its own, and its message
-    keeps Google's answer for the owner."""
+def test_googles_refusal_of_the_ai_gateways_account_is_passed_on_as_googles_own(cloud, monkeypatch, code, how):
     google_refuses(cloud, monkeypatch)[how] = code
-    d, slept = gateway(), []
-    vertex, sent = reader(cloud, d, monkeypatch, slept.append)
-    with pytest.raises(read.Stop) as stopped:
-        vertex.post(BODY, "krav", MODEL)
-    assert stopped.value.reason == "provider" and sent == ["krav"] and slept == []
-    assert REFUSAL[code]["error"]["message"] in str(stopped.value)
-
-
-@pytest.mark.parametrize("own, reason", [("caller token", "request"), ("pause", "gateway"), ("day's limit", "gateway")])
-def test_the_ai_gateways_own_refusal_is_never_filed_as_the_providers(cloud, monkeypatch, own, reason):
-    """A caller token the AI gateway does not take (its own 401), the owner's pause and a reached limit are the AI
-    gateway's refusals, not Google's: the reader names each by its own reason and never provider."""
-    d = gateway(day=0.5 if own == "day's limit" else 10)
-    vertex, sent = reader(cloud, d, monkeypatch, lambda s: None)
-    if own == "caller token":
-        monkeypatch.setenv("AI_GATEWAY_TOKEN", "not-the-callers")
-    if own == "pause":
-        owner(d, "POST", "/pause")
-    with pytest.raises(read.Stop) as stopped:
-        vertex.post(BODY, "krav", MODEL)
-    assert stopped.value.reason == reason and sent == ["krav"]
-
-
-def test_a_file_is_handed_over_once_and_not_again(cloud, monkeypatch, tmp_path):
-    """Four requests side by side name two files the AI gateway does not have. Each is told which it lacks; the reader
-    asks for each file whether the AI gateway has it, hands it over once, and asks again. Later requests hand nothing
-    over."""
-    files, d = tender(tmp_path, 100, 200), gateway(day=1000, month=1000)
-    put = d.bucket.put
-    monkeypatch.setattr(d.bucket, "put", lambda name, raw: PAUSE(0.05) or put(name, raw))    # so the four overlap
-    vertex, sent = reader(cloud, d, monkeypatch, PAUSE, files)
-    assert len(side_by_side_posts(vertex, naming(files), 4)) == 4
-    assert sorted(s for s in sent if s.startswith("PUT")) == sorted(f"PUT /files/{s}" for s in files)
-    assert {k: v for k, v in cloud.objects.items()} == {f"{BUCKET}/{s}": p.read_bytes() for s, p in files.items()}
-    sent.clear()
-    vertex.post(naming(files), "review-a", MODEL)
-    assert sent == ["review-a"]
+    status, headers, said = ask(gateway())
+    assert (status, json.loads(said)) == (code, REFUSAL[code]) and "X-AI-Gateway" not in headers
 
 
 def test_bytes_that_do_not_hash_to_their_name_are_refused(cloud):
@@ -825,12 +703,14 @@ def test_a_caller_without_the_token_can_neither_hand_over_nor_ask(cloud):
     assert list(cloud.objects) == [f"{BUCKET}/{sha(raw)}"] and kept(cloud) == {} and cloud.asked == []
 
 
-def test_a_request_reaches_vertex_ai_with_each_file_by_reference_and_no_file_bytes(cloud, monkeypatch, tmp_path):
+def test_a_request_reaches_vertex_ai_with_each_file_by_reference_and_no_file_bytes(cloud, tmp_path):
     """Vertex AI gets each file, a PDF and a picture, as a Cloud Storage reference to the bucket with the file's own
     type, in the place the request names it, and none of its bytes."""
     files, types = tender(tmp_path, 3000, 4000), ("application/pdf", "image/webp")
-    vertex, _ = reader(cloud, gateway(day=1000, month=1000), monkeypatch, PAUSE, files)
-    vertex.post(naming(files, types), "krav", MODEL)
+    d = gateway(day=1000, month=1000)
+    for s, p in files.items():
+        file_route(d, "PUT", s, p.read_bytes())
+    assert ask(d, body=naming(files, types))[0] == 200
     [asked] = cloud.asked
     assert asked["contents"][0]["parts"] == BODY["contents"][0]["parts"] + [
         {"fileData": {"mimeType": t, "fileUri": f"gs://{BUCKET}/{s}"}} for s, t in zip(files, types, strict=True)]
@@ -858,137 +738,36 @@ def test_a_file_holds_the_input_window_then_counts_what_the_model_reads(monkeypa
     assert {k: line[k] for k in tokens} == tokens
 
 
-def test_a_request_naming_a_missing_file_says_which_and_the_reader_hands_it_over_and_asks_again_once(
-        cloud, monkeypatch, tmp_path):
-    """The AI gateway names the files a request names and it lacks, asks the model nothing and counts nothing. The
-    reader hands those over and asks again. When the bucket's 7-day rule has deleted every file, a reading continued
-    later does the same. When a file is still missing after it was handed over, the reader asks again once and stops
-    with the AI gateway's words."""
+def test_a_request_naming_a_missing_file_says_which_and_is_answered_once_it_is_handed_over(cloud, tmp_path):
+    """The AI gateway names the files a request names and it lacks, asks the model nothing and counts nothing. When the
+    bucket's 7-day rule has deleted every file, it names them all."""
     files = tender(tmp_path, 100, 200, 300)
     a, b, c = files
     d = gateway(day=1000, month=1000)
     file_route(d, "PUT", a, files[a].read_bytes())
     status, headers, said = ask(d, body=naming(files))
     assert status == 409 and headers["X-AI-Gateway"] == "missing"
-    assert b in said.decode() and c in said.decode() and a not in said.decode()
+    assert [s in said.decode() for s in (a, b, c)] == [False, True, True]
     assert kept(cloud) == {} and cloud.asked == []
-    vertex, sent = reader(cloud, d, monkeypatch, PAUSE, files)
-    vertex.post(naming(files), "frame", MODEL)
-    assert sent == ["frame", f"GET /files/{a}", *[f"{m} /files/{x}" for x in (b, c) for m in ("GET", "PUT")], "frame"]
-    handed = ["posts-1", *[f"{m} /files/{x}" for x in files for m in ("GET", "PUT")], "posts-1"]
+    for s in (b, c):
+        file_route(d, "PUT", s, files[s].read_bytes())
+    assert ask(d, body=naming(files))[0] == 200
     cloud.objects.clear()
-    sent.clear()
-    vertex.post(naming(files), "posts-1", MODEL)
-    assert sent == handed
-    monkeypatch.setattr(d.bucket, "put", lambda name, raw: None)        # a bucket that loses what it is handed
-    cloud.objects.clear()
-    sent.clear()
-    with pytest.raises(read.Stop) as stopped:
-        vertex.post(naming(files), "posts-1", MODEL)
-    assert sent == handed and str(stopped.value).startswith("HTTP 409: The AI gateway does not have the files ")
+    status, _, said = ask(d, body=naming(files))
+    assert status == 409 and all(s in said.decode() for s in files)
 
 
-def test_a_cut_of_chosen_pages_is_handed_over_like_any_other_file(cloud, monkeypatch, tmp_path):
-    """A step that sees two of a PDF's three pages names the cut of them that the reader keeps in the run. The AI
-    gateway lacks it and is handed its bytes, and Vertex AI gets it by reference; the whole PDF is never handed over."""
-    plans = pdfium.PdfDocument.new()
-    for _ in range(3):
-        plans.new_page(595, 842)
-    plans.save(tmp_path / "plans.pdf")
-    intake = {"files": [{"id": "D1", "name": "plans.pdf", "kind": "pdf", "path": str(tmp_path / "plans.pdf"),
-                         "pages": [{"p": n, "text": f"Plan {n}"} for n in (1, 2, 3)]}]}
-    cloud.model = listing()
-    reader(cloud, gateway(day=1e6, month=1e6), monkeypatch, PAUSE)
-    run, seen = tmp_path / "runs" / "brf-test" / "r1", frozenset({("D1", 2), ("D1", 3)})
-    read.Reader(run, intake, MODEL, "high").ask(1, "list-1", [], read.BATCH, tender=read.Choice(seen, seen))
-    [kept_cut] = (run / "cuts").iterdir()
-    name = sha(kept_cut.read_bytes())
-    assert cloud.objects == {f"{BUCKET}/{name}": kept_cut.read_bytes()}
-    assert [p for p in cloud.asked[0]["contents"][0]["parts"] if "fileData" in p] == [
-        {"fileData": {"mimeType": "application/pdf", "fileUri": f"gs://{BUCKET}/{name}"}}]
-
-
-def test_the_largest_tender_goes_in_requests_far_under_cloud_runs_limit(cloud, monkeypatch, tmp_path):
-    """Cloud Run takes 32 MiB a request. The tender whose requests carried 71.3 MiB of base64 got HTTP 413. Its 53.5 MiB
-    of files, one of them 20 MiB, now go in requests that each name every file and stay under 1 MiB; each file is
-    handed over once, at most PIECE bytes a request, and the AI gateway joins the larger one from its pieces in
-    order."""
-    big = b"".join(bytes([k]) * 2 ** 20 for k in range(20))          # each MiB its own byte, so its pieces differ
-    sizes = [len(big)] + [int(33.5 * 2 ** 20) // 30] * 30
-    for i, n in enumerate(sizes):
-        (tmp_path / f"D{i + 1}.pdf").write_bytes(big if i == 0 else bytes([i]) * n)
-    intake = {"files": [{"id": f"D{i + 1}", "name": f"D{i + 1}.pdf", "kind": "pdf", "pages": [{"p": 1, "text": "sida"}],
-                         "path": str(tmp_path / f"D{i + 1}.pdf")} for i in range(len(sizes))]}
-    assert 4 * sum(sizes) / 3 >= 71.3 * 2 ** 20
-    d, seen = gateway(day=1e6, month=1e6), []
-    handle = d.handle
-
-    def watched(method, path, headers, body):
-        def read(most):
-            raw = body(most)
-            seen.append((method, path, len(raw or b"")))
-            return raw
-        return handle(method, path, headers, read)
-
-    monkeypatch.setattr(d, "handle", watched)
-    reader(cloud, d, monkeypatch, PAUSE)
-    read.Reader(tmp_path / "runs" / "brf-test" / "r1", intake, MODEL, "high").ask(1, "list-1", [], read.BATCH)
-    asked = [n for m, path, n in seen if path.startswith("/generate/")]
-    assert len(asked) == 2 and max(asked) < 2 ** 20
-    assert max(n for _, _, n in seen) <= read.PIECE <= 32 * 2 ** 20 // 2
-    assert sum(m == "PUT" for m, _, _ in seen) == 30 + 2
-    assert sum(m == "POST" and path.startswith("/files/") for m, path, _ in seen) == 1
-    assert cloud.objects[f"{BUCKET}/{sha(big)}"] == big
-
-
-LISTED = {"krav": [{"text": "Installera 14 laddboxar", "cat": "arbete", "refs": []}]}
-ONE_PAGE = {"files": [{"id": "D1", "name": "Beskrivning.docx", "kind": "docx",
-                       "pages": [{"p": 1, "text": "Arbetet omfattar 14 laddboxar."}]}]}
-
-
-def listing(text: str = json.dumps(LISTED), finish: str = "STOP"):
-    """A model whose every answer is text, ending with finish: a prompt with 200 of it cached, an answer of 100 tokens
-    and a thinking of 60."""
-    return lambda body: (200, {"candidates": [{"content": {"parts": [{"text": text}]}, "finishReason": finish}],
-                               "usageMetadata": usage(100, cached=200, thinking=60), "modelVersion": MODEL})
-
-
-def asking(cloud: Cloud, monkeypatch, run: Path, model) -> read.Reader:
-    """A reader of a tender of one page into run, asking model through an AI gateway with room to spare."""
-    cloud.model = model
-    reader(cloud, gateway(day=1e6, month=1e6), monkeypatch, PAUSE)
-    return read.Reader(run, ONE_PAGE, MODEL, "high")
-
-
-def test_an_answer_in_two_segments_is_read_as_one(cloud, monkeypatch, tmp_path):
-    """An answer longer than one of the model's segments of 65,536 tokens ends with CONTINUATION and a token. The reader
-    sends the same request again with the token through the AI gateway, which passes it on, and the two segments'
-    text joined is the step's answer. The answer may be 131,072 tokens long, both segments together."""
-    run = tmp_path / "runs" / "brf-test" / "r1"
-    assert asking(cloud, monkeypatch, run, fake.in_two(listing())).ask(1, "list-1", [], read.BATCH) == LISTED
-    first, second = cloud.asked
-    assert second.pop("continuationToken") and first == second
-    assert first["generationConfig"]["maxOutputTokens"] == 131072
-    record = json.loads((run / "calls" / "001-list-1.json").read_text())
-    assert (record["finish"], record["segments"], record["answer"]) == ("STOP", 2, json.dumps(LISTED))
-
-
-def test_the_record_of_an_answer_in_two_segments_counts_the_tokens_of_both(cloud, monkeypatch, tmp_path):
-    """The second prompt includes the whole first segment. The step records both prompts, answers and thinking."""
-    run = tmp_path / "runs" / "brf-test" / "r1"
-    asking(cloud, monkeypatch, run, fake.in_two(listing())).ask(1, "list-1", [], read.BATCH)
-    assert json.loads((run / "calls" / "001-list-1.json").read_text())["usage"] == {
-        "prompt": 2 * PROMPT + 65536, "cached": 400, "output": 65536 + 80, "thoughts": 65536 - 50 + 30}
-
-
-def test_the_ai_gateway_holds_and_counts_each_segment_of_an_answer(cloud, monkeypatch, tmp_path):
+def test_the_ai_gateway_holds_and_counts_each_segment_of_an_answer(cloud):
     """Each segment is a request of its own to the AI gateway. Before each it holds the worst case of the answer limit
     the request names, and after each it counts that segment's tokens, so today's spent is what both cost and nothing
     stays held."""
-    reader = asking(cloud, monkeypatch, tmp_path / "runs" / "brf-test" / "r1", fake.in_two(listing()))
-    held, model = [], cloud.model
-    cloud.model = lambda body: held.append(kept(cloud)["held_usd"]) or model(body)
-    reader.ask(1, "list-1", [], read.BATCH)
+    d, held, two = gateway(day=1e6, month=1e6), [], fake.in_two(model(cached=200, thinking=60))
+    cloud.model = lambda body: held.append(kept(cloud)["held_usd"]) or two(body)
+    long = BODY | {"generationConfig": {"maxOutputTokens": 131072}}
+    token = json.loads(ask(d, step="list-1", body=long)[2])["candidates"][0]["continuationToken"]
+    assert ask(d, step="list-1", body=long | {"continuationToken": token})[0] == 200
+    first, second = cloud.asked
+    assert second.pop("continuationToken") == token and first == second
     assert held == pytest.approx([(n * PRICE["input"] + 65536 * PRICE["output"]) / 1e6
                                   for n in (PROMPT, serve.CONTEXT - 65536)])
     counts = [kept(cloud, n) for n in cloud.docs if "/lines/" in n]
@@ -998,55 +777,6 @@ def test_the_ai_gateway_holds_and_counts_each_segment_of_an_answer(cloud, monkey
     first = serve.cost(PRICE, usage(50, cached=200, thinking=65536 - 50))[1]
     second = serve.cost(PRICE, usage(50, prompt=PROMPT + 65536, cached=200, thinking=30))[1]
     assert kept(cloud)["spent_usd"] == pytest.approx(first + second) and kept(cloud)["held_usd"] == pytest.approx(0)
-
-
-@pytest.mark.parametrize(("model", "why", "segments"), [
-    (fake.in_two(listing(), again=True), "the answer joined from 2 segments is not JSON", 2),
-    (listing(2 * json.dumps(LISTED)), "the answer is not JSON", 1)], ids=["two segments", "one segment"])
-def test_an_answer_whose_text_is_not_json_twice_stops_the_reading_with_a_plain_reason(cloud, monkeypatch, tmp_path,
-                                                                                      model, why, segments):
-    """A model that gave each segment as a JSON answer of its own: the joined text is not JSON. The reader asks the
-    same request once more, through the AI gateway, which counts each segment of both. When that answer is not JSON
-    either, the reading stops with the reason incomplete, says that the answer joined from two segments is not JSON,
-    and keeps the joined text beside the records. An answer of one segment that is not JSON says only that."""
-    run = tmp_path / "runs" / "brf-test" / "r1"
-    with pytest.raises(read.Stop) as stopped:
-        asking(cloud, monkeypatch, run, model).ask(1, "list-1", [], read.BATCH)
-    kept_at = run / "calls" / "001-list-1.incomplete.json"
-    assert stopped.value.reason == "incomplete" and str(stopped.value) == (
-        f"list-1: the answer is not complete (STOP, but {why}); its raw text is kept in {kept_at}")
-    assert json.loads(kept_at.read_text())["answer"] == 2 * json.dumps(LISTED)
-    assert len(cloud.asked) == 2 * segments
-    assert len([n for n in cloud.docs if "/lines/" in n]) == 2 * segments
-
-
-def test_an_answer_cut_at_the_answer_limit_in_its_second_segment_stops_the_reading_as_cut(cloud, monkeypatch,
-                                                                                          tmp_path):
-    """The second segment reaches the answer limit of 131,072 tokens and ends with MAX_TOKENS, with a token as Gemini
-    gives it. The reader asks nothing more: the reading stops with the reason cut, as an answer cut in one segment did,
-    and keeps the joined text."""
-    run = tmp_path / "runs" / "brf-test" / "r1"
-    with pytest.raises(read.Stop) as stopped:
-        asking(cloud, monkeypatch, run, fake.in_two(listing(json.dumps(LISTED)[:-10], "MAX_TOKENS"))).ask(
-            1, "list-1", [], read.BATCH)
-    kept_at = run / "calls" / "001-list-1.incomplete.json"
-    assert stopped.value.reason == "cut" and str(stopped.value) == (
-        f"list-1: the answer is not complete (MAX_TOKENS); its raw text is kept in {kept_at}")
-    assert json.loads(kept_at.read_text())["answer"] == json.dumps(LISTED)[:-10] and len(cloud.asked) == 2
-
-
-def test_a_model_that_never_ends_its_answer_is_asked_no_more_once_the_answer_reaches_its_limit(cloud, monkeypatch,
-                                                                                               tmp_path):
-    """A model whose every segment ends with CONTINUATION, of 40,000 tokens each, as if it did not count the answer
-    limit over the segments. The reader asks no more once the segments reach 131,072 tokens, here after the fourth, and
-    the reading stops with the reason cut, so one step cannot go on asking until the day's limit refuses."""
-    run = tmp_path / "runs" / "brf-test" / "r1"
-    endless = (200, {"candidates": [{"content": {"parts": [{"text": "{"}]}, "finishReason": "CONTINUATION",
-                                     "continuationToken": "again"}], "usageMetadata": usage(10_000, thinking=30_000)})
-    with pytest.raises(read.Stop) as stopped:
-        asking(cloud, monkeypatch, run, lambda body: endless).ask(1, "list-1", [], read.BATCH)
-    assert len(cloud.asked) == 4 and stopped.value.reason == "cut"
-    assert json.loads((run / "calls" / "001-list-1.incomplete.json").read_text())["usage"]["output"] == 160_000
 
 
 def test_the_ai_gateway_does_not_start_without_its_settings_and_names_each_one_missing():
@@ -1275,7 +1005,7 @@ def program(cloud: Cloud, env: dict[str, str]):
                 break
             assert proc.poll() is None, proc.communicate()[1]
             assert time.monotonic() < until
-            PAUSE(0.05)
+            time.sleep(0.05)
         yield port, log
     finally:
         proc.terminate()
@@ -1373,18 +1103,18 @@ def test_the_token_is_checked_before_the_body_is_read_and_no_body_longer_than_it
     """A request that declares a body and sends none of it is answered at once, since the AI gateway reads no body
     before it needs it: 401 on a caller's route without the token, 413 with the token for a body longer than the route
     takes, 400 for a Content-Length that is not a length, and no sign-in for a form longer than a key. A file piece as
-    large as the reader's is taken whole."""
+    large as the route takes is taken whole."""
     caller = {"Authorization": "Bearer caller-token"}
-    piece = bytes(read.PIECE)
+    piece = bytes(serve.PIECE)
     d = gateway()
     assert [d.handle("POST", f"/generate/{MODEL}", caller, given(bytes(serve.ASKED + 1)))[0],
-            d.handle("PUT", f"/files/{sha(b'')}", caller, given(bytes(read.PIECE + 1)))[0],
+            d.handle("PUT", f"/files/{sha(b'')}", caller, given(bytes(serve.PIECE + 1)))[0],
             d.handle("POST", f"/generate/{MODEL}", caller, given(bytes(serve.ASKED)))[0]] == [413, 413, 400]
     with program(cloud, settings()) as (port, _):
         assert [declared(port, "POST", f"/generate/{MODEL}", str(2 ** 20)),
                 declared(port, "PUT", f"/files/{sha(b'')}", str(2 ** 20))] == [401, 401]
         assert [declared(port, "POST", f"/generate/{MODEL}", str(serve.ASKED + 1), caller),
-                declared(port, "PUT", f"/files/{sha(b'')}", str(read.PIECE + 1), caller)] == [413, 413]
+                declared(port, "PUT", f"/files/{sha(b'')}", str(serve.PIECE + 1), caller)] == [413, 413]
         assert [declared(port, "POST", f"/generate/{MODEL}", n) for n in ("-1", "abc", "1.5", "0x10")] == [400] * 4
         assert declared(port, "POST", "/login", str(2 ** 20)) == 303
         assert over_http(port, "PUT", f"/files/{sha(piece)}", piece, caller)[0] == 201

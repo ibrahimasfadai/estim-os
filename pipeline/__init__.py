@@ -41,7 +41,7 @@ def event(run: Path, step: str, kind: str, **more) -> None:
 
 class Refused(SystemExit):
     """The run is refused before anything is read. reason names why in one word an app can name: answer-key (the
-    folder holds an answer key), settings (the run was made with other flags) or missing (a PDF is no longer at the path
+    folder holds an answer key), settings (another reader made the run) or missing (a PDF is no longer at the path
     intake.json holds)."""
 
     def __init__(self, reason: str, message: str):
@@ -71,5 +71,5 @@ def step_events(run: Path, step: str, **told) -> Iterator[dict]:
 
 
 def data_dir() -> Path:
-    """$ESTIM_DATA, default ~/estim-os-data: the tenders, runs/, .env with the Vertex AI project and MANIFEST.json."""
+    """$ESTIM_DATA, default ~/estim-os-data: the tenders, runs/ and MANIFEST.json."""
     return Path(os.environ.get("ESTIM_DATA") or "~/estim-os-data").expanduser()

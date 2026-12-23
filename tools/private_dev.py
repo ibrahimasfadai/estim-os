@@ -1,5 +1,5 @@
 """./dev: the product as Finland runs it, on this machine and on invented data. PostgreSQL, the API with DATABASE_URL,
-the AI gateway, the file service, the worker with the live reader and the app, around a stand-in for Google
+the AI gateway, the file service, the worker with the reader and the app, around a stand-in for Google
 (ai_gateway/fake.py) and for its log-in (tests/standin_identity.py). The invented tender in tests/tender goes in
 through the API's upload and the worker reads it, so a finished tender is there to open. With --run, a second firm
 holds a stored reading and one tender for each state a reading can be in. This program, the API, the services and the
@@ -48,8 +48,6 @@ STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 EMAIL, PASSWORD, FIRM = "estimator@example.test", "lokal-demo-1", "Exempelfirman AB"
 STORED_EMAIL, STORED_FIRM = "stored@example.test", "Lagrade läsningar AB"    # --run's account and firm
 WORKER = "estim_consumer"
-# The quality pass adds these to the reading's audit. A reading made before it has none.
-QUALITY = {"missing_materials": {}, "duplicate_purchases": [], "undocumented_purchases": [], "assumed_purchases": []}
 # Files a reading does not read, for the tender that stops on them. Each has a reason in app/src/app/reading.ts.
 UNREAD = [("Ritningar/E-20 Plan 2.dwg", "dwg"), ("Handlingar/Beskrivning.pages", "type"),
           ("Handlingar/Mängdförteckning.xls", "xls"), ("Bilagor.zip", "zip")]
@@ -91,7 +89,7 @@ class Stored:
             tallies = tallies[:limit // 3]
         (self.run / "preview.json").unlink(missing_ok=True)
         read = dict(Counter(names[d] for d, _ in order[:processed]))
-        if not preview.publish(self.run, rows, processed, len(order), tallies, group=(1, read)):
+        if not preview.publish(self.run, rows, processed, len(order), tallies, (1, read)):
             raise ValueError("no preview")
         _, snapshot, pages = reading.checkpoint(self.run, set())
         assert snapshot is not None
@@ -100,33 +98,24 @@ class Stored:
 
 
 def stored(run: Path, scratch: Path) -> Stored:
-    """Build the result of a finished integrated run again, asking nothing, in a copy named as the run."""
+    """Build a finished reading's result again, asking nothing, in a copy named as the run."""
     from pipeline import load
-    from pipeline import run as pipeline
-    from pipeline.read import Reader, read, records, step_of
+    from pipeline.integrated import read
+    from pipeline.read import Reader, Stop
+    from pipeline.run import rebuild
 
     copy = scratch / run.parent.name / run.name
     shutil.copytree(run, copy, symlinks=False)
-    meta, data = load(copy / "run.json"), load(copy / "intake.json")
-    if not meta["settings"].get("integrated"):
-        raise SystemExit(f"{run} was not read by the integrated reader")
-    reader = Reader(copy, data, meta["settings"]["model"], meta["settings"]["thinking"], stored=True,
-                    integrated=meta["settings"]["integrated"])
-    draft = read(reader)
-    if unused := [step_of(name) for name in records(copy) if copy / "calls" / name not in reader.used]:
-        raise SystemExit(f"the records of {', '.join(unused)} answer no step this code asks")
-    tallies = list(draft["tallies"])
-    files, checked = pipeline.result(copy, data, draft, meta["created"])
-    audit = checked["integrated"]
-    for key, empty in QUALITY.items():
-        audit["closing"].setdefault(key, empty)
-    bundle = files["bundle.json"]
-    bundle.setdefault("qualityReview", pipeline.quality_review(bundle, audit))
-    pipeline.review_sources(copy, files, checked)
-    ledger = copy / "attempts.jsonl"
+    data = load(copy / "intake.json")
+    try:
+        files = {path: json.loads(raw) for path, raw in rebuild(copy).items()}
+    except Stop as stop:
+        raise SystemExit(f"{run}: {stop}") from None
+    tallies = read(Reader(copy, data))["tallies"]
+    bundle, ledger = files["bundle.json"], copy / "attempts.jsonl"
     on_disk = {f["name"]: Path(f["path"]) for f in data["files"]}
     check = [{k: v for k, v in f.items() if k != "why"} for f in load(copy / "files.json")]
-    return Stored(copy, bundle["meta"]["name"], bundle, pipeline.report(copy, meta, checked, legacy=reader.legacy),
+    return Stored(copy, bundle["meta"]["name"], bundle, files["report.json"],
                   [json.loads(line) for line in ledger.read_bytes().splitlines()] if ledger.exists() else None,
                   files["sources.json"], check,
                   [described(f["name"], f["bytes"], on_disk.get(f["name"])) for f in check], bundle["krav"], tallies)
@@ -625,7 +614,7 @@ def run(stack: ExitStack, port: int, reading: Path | None, built: bool) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(prog="./dev", description=__doc__)
     ap.add_argument("--port", type=int, default=5173, help="where the app opens; every other server takes a free port")
-    ap.add_argument("--run", type=Path, help="a finished run folder of the live reader, to show with each state of a "
+    ap.add_argument("--run", type=Path, help="a finished run folder, to show with each state of a "
                                              "reading")
     ap.add_argument("--built", action="store_true", help="build the app and let the API serve it, as Finland does; "
                                                          "app/e2e runs on this")

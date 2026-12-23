@@ -22,10 +22,9 @@ import openpyxl
 import psycopg
 import pytest
 from client import Client
+from reader import pdf
 from standin_identity import PROJECT, TOKEN
 from test_membership import UPGRADE, firm, member, replica
-from test_rerun import pdf
-from test_workers import a4_pdf
 
 from ai_gateway import fake, serve
 from ai_gateway.fake import invented as answer
@@ -749,8 +748,8 @@ def review(owner, site, google, environment):
     pid, user = member(owner, google, site[0], company, "owner")
     grant(owner, company, pid)
     authorize(owner, company)
-    docs = [a4_pdf([["Leverera och montera 1 uttag", "Angebud", "Pris kr"], [NOTE, "Dorrtyp D2"]]),
-            a4_pdf([["Leverera och montera 2 uttag", "Angebud", "Pris kr"]])]
+    docs = [pdf(["Leverera och montera 1 uttag", "Angebud", "Pris kr"], [NOTE, "Dorrtyp D2"]),
+            pdf(["Leverera och montera 2 uttag", "Angebud", "Pris kr"])]
     # The drawing is not read: the reading completes without it and its file check names it.
     url = uploaded(user, company, {"folder/0.pdf": docs[0], "folder/1.pdf": docs[1], "folder/Plan.dwg": DWG})
     once(env)
@@ -1181,8 +1180,8 @@ def test_a_refused_answer_is_checked_again_for_free_and_each_click_buys_that_ste
     grant(owner, company, pid)
     authorize(owner, company)
     url = uploaded(user, company, {
-        "0.pdf": a4_pdf([["Leverera och montera 1 uttag"], [NOTE, "Dorrtyp D2"]]),
-        "1.pdf": a4_pdf([["Leverera och montera 2 uttag", "Angebud", "Pris kr"]])})
+        "0.pdf": pdf(["Leverera och montera 1 uttag"], [NOTE, "Dorrtyp D2"]),
+        "1.pdf": pdf(["Leverera och montera 2 uttag", "Angebud", "Pris kr"])})
     asked = collections.Counter()
 
     def wrong(body):

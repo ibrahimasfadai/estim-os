@@ -17,10 +17,11 @@ import docx
 import openpyxl
 import pytest
 from PIL import Image
+from reader import pdf
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from pipeline.intake import file_check, guard, intake, workers  # noqa: E402
+from pipeline.intake import file_check, guard, intake  # noqa: E402
 
 GOOD = b"Artikel;Antal\nKabel;12\n"
 
@@ -142,7 +143,7 @@ def read(tmp_path: Path, files: dict[str, bytes]) -> list[tuple]:
     tender.mkdir()
     for name, raw in files.items():
         (tender / name).write_bytes(raw)
-    data = intake(tender, tmp_path / "run", False, workers())
+    data = intake(tender, tmp_path / "run")
     return [(f["name"], f["kind"], f.get("reason")) for f in file_check(data)]
 
 
@@ -223,8 +224,8 @@ def test_intake_again_in_the_same_run_folder_as_fresh_does_lists_the_same_files(
     tender.mkdir()
     (tender / "B.zip").write_bytes(changed_after_zipping({"Lista.csv": b"Artikel;Antal\nRor;4\n", "Plan.csv": GOOD},
                                                          "Lista.csv"))
-    first = file_check(intake(tender, run, False, workers()))
-    assert file_check(intake(tender, run, False, workers())) == first
+    first = file_check(intake(tender, run))
+    assert file_check(intake(tender, run)) == first
     assert [(f["name"], f["kind"]) for f in first] == [("B.zip/Plan.csv", "csv"), ("B.zip/Lista.csv", "unread")]
 
 
@@ -251,7 +252,7 @@ def test_a_fault_of_this_machine_while_a_file_is_unpacked_or_opened_ends_the_rea
     (tender / name).write_bytes(raw)
     monkeypatch.setattr(*target, fails(error))
     with pytest.raises(type(error)) as ended:
-        intake(tender, tmp_path / "run", False, workers())
+        intake(tender, tmp_path / "run")
     assert ended.value is error
 
 
@@ -263,12 +264,11 @@ def test_an_error_in_intakes_own_code_as_it_reads_a_word_file_ends_the_reading(t
     error = AttributeError("'Document' object has no attribute 'iter_inner_content'")
     monkeypatch.setattr(glue, "word_pages", fails(error))
     with pytest.raises(AttributeError) as ended:
-        intake(tender, tmp_path / "run", False, workers())
+        intake(tender, tmp_path / "run")
     assert ended.value is error
 
 
 def test_a_pdf_in_a_zip_that_fails_its_crc_is_not_read_though_its_bytes_open(tmp_path):
-    from test_rerun import pdf
     raw = pdf(["Arbetet omfattar 14 laddboxar."])
     zip_ = changed_after_zipping({"Beskrivning.pdf": raw}, "Beskrivning.pdf")
     assert read(tmp_path, {"B.zip": zip_}) == [("B.zip/Beskrivning.pdf", "unread", "broken")]
@@ -280,7 +280,7 @@ def test_two_files_of_a_zip_that_do_not_unpack_to_the_same_bytes_are_each_listed
     (tender / "A.csv").write_bytes(GOOD)
     (tender / "B.zip").write_bytes(encrypted({"Lista 1.csv": GOOD, "Lista 2.csv": GOOD}))
     (tender / "C.csv").write_bytes(GOOD)
-    data = intake(tender, tmp_path / "run", False, workers())
+    data = intake(tender, tmp_path / "run")
     assert [(f["name"], f.get("id"), f["kind"], f.get("duplicate_of")) for f in data["files"]] == [
         ("A.csv", "D1", "csv", None), ("B.zip/Lista 1.csv", "D2", "unread", None),
         ("B.zip/Lista 2.csv", "D3", "unread", None), ("C.csv", None, "duplicate", "D1")]

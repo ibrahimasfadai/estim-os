@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from api import reading  # noqa: E402
 from pipeline import intake as intake_module  # noqa: E402
-from pipeline.intake import file_check, guard, intake, workers  # noqa: E402
+from pipeline.intake import file_check, guard, intake  # noqa: E402
 
 
 def zipped(path: Path, files: dict[str, bytes]) -> None:
@@ -22,7 +22,7 @@ def zipped(path: Path, files: dict[str, bytes]) -> None:
 
 
 def checked(tender: Path, run: Path) -> list[tuple]:
-    return [(f["name"], f["kind"], f.get("reason")) for f in file_check(intake(tender, run, False, workers()))]
+    return [(f["name"], f["kind"], f.get("reason")) for f in file_check(intake(tender, run))]
 
 
 def test_no_file_of_a_zip_lands_outside_its_folder_whatever_its_name(tmp_path):
@@ -66,7 +66,7 @@ def test_the_guard_and_intake_hold_no_file_of_a_zip_whole_in_memory(tmp_path):
     tracemalloc.start()
     try:
         guard(tender, manifest)
-        intake(tender, tmp_path / "run", False, workers())
+        intake(tender, tmp_path / "run")
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()

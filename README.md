@@ -12,7 +12,7 @@ app and keeps the estimator's changes. The app shows the result and every source
 | `api/` | the server behind the app, on PostgreSQL: log in, a tender's upload, its reading's job, the estimator's corrections and the files to download. `serve.py` has every route. Also the database side of the worker and of recovery. See `api/README.md`. |
 | `ai_gateway/` | the service every model request goes through: it counts each one against a day's and a month's limit, and keeps the tender's files for 7 days so a request names them. See `ai_gateway/README.md`. |
 | `app/` | the web app (Vite, React, Bun). `app/src/types/bundle.ts` is the result format. See `app/README.md`. |
-| `eval/` | `scorecard.py`, `label.py`, `compare.py`, `typecheck.py`, `agree.py` (how two readings of one request differ on the list of what the tender asks) |
+| `eval/` | `scorecard.py`, `label.py`, `typecheck.py`: how good the stored readings of the test tenders are, see Evaluate |
 | `tests/` | the Python tests, and in `tests/tender` the invented tender `./dev` reads |
 | `setup`, `dev` | the commands below |
 | `deploy/` | Finland's deployment in `deploy/managed/`: its images, infrastructure, deploy script and check; the recovery drills; see Deploy |
@@ -29,21 +29,19 @@ app and keeps the estimator's changes. The app shows the result and every source
 ```
 ./setup                                                   # once, and after a dependency changes
 ./dev                                                     # the product on invented data, until Ctrl-C
-.venv/bin/python -I tools/sandbox.py <tender dir> <run>   # the live reader alone, on stored answers
-.venv/bin/python -I pipeline/run.py <tender dir> <slug>   # run a tender
+.venv/bin/python -I tools/sandbox.py <tender dir> <run>   # the reader alone, on stored answers
 ```
 
 `./setup` needs `python3.12` and `bun`. It makes `.venv` with `requirements.txt`, checked against its hashes as the
 server installs it, and `requirements-dev.txt`, and installs the app's packages and the browser for the app's e2e
 tests.
 
-A run asks Gemini through an AI gateway (`ai_gateway/README.md`), which counts every request against its limits and
-calls Vertex AI as its own identity. It finds the gateway by `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN`, from the
-environment or `$ESTIM_DATA/.env`. The live site's gateway answers only Finland's reader, so a run on a developer's
-machine reaches only the fake model (`ai_gateway/README.md`, Run it locally).
+The live site's reader asks Gemini through an AI gateway (`ai_gateway/README.md`), which counts every request against
+its limits and calls Vertex AI as its own identity. That gateway answers Finland's reader alone, so a reading on a
+developer's machine gets its answers from a stand-in.
 
 `./dev` starts the product as Finland runs it: PostgreSQL, the API, the AI gateway, the file service, the worker with
-the live reader and the app. It needs PostgreSQL installed, and no data folder, key or network. Google and its model are
+the reader and the app. It needs PostgreSQL installed, and no data folder, key or network. Google and its model are
 stand-ins, `ai_gateway/fake.py` and `tests/standin_identity.py`, and the API, the services and the worker may reach only
 127.0.0.1. It uploads the invented tender in `tests/tender`, the worker reads it, and then the terminal shows the
 address, the account to log in with and a link to the finished tender. The stand-in has answers to that tender alone:
@@ -57,19 +55,9 @@ build. The firm's other tenders hold one reading each in every state the reading
 reading in the queue or running, a reading past its last page, a duplicate file, an upload not yet sent, a cancelled
 reading and each kind of stop. The worker has no access to that firm, so they stay as they are.
 
-`tools/sandbox.py` runs the live reader and nothing else: no database, API, gateway or network. It calls the function
+`tools/sandbox.py` runs the reader and nothing else: no database, API, gateway or network. It calls the function
 the live site calls, `read_tender` in `pipeline/run.py`, with the stand-in's answers to the invented tender. See
-`pipeline/README.md`, The live reader.
-
-A run takes the tender folder as received and a slug, which becomes the bundle's `meta.id`:
-
-```
-.venv/bin/python -I pipeline/run.py ~/estim-os-data/projects/<slug>/tender <slug>
-```
-
-It writes `$ESTIM_DATA/runs/<slug>/<run_id>/`. Repeat it with `--run-id <run_id>` to continue a stopped run. A step
-is asked again only when its request changed, so a finished run with unchanged code makes no model request. See
-`pipeline/README.md` for every flag, the run folder, and how to measure a change on stored readings.
+`pipeline/README.md` for the steps, the run folder and how to see which requests a change touches.
 
 ## Data
 
@@ -79,28 +67,24 @@ this repository:
 
 | Path in `$ESTIM_DATA` | Written by | Read by |
 | --- | --- | --- |
-| `projects/<slug>/tender/` | you | `pipeline/run.py` |
+| `projects/<slug>/tender/` | you | `tools/sandbox.py` |
 | `projects/<slug>/estimate/` (the firm's offer) | you | no code: the answer key in `eval/keys/` is made from it |
 | `eval/jobs.json`, `eval/baseline.json`, `eval/misses.json`, `eval/false_flags.json` | you | `eval/scorecard.py` |
 | `eval/keys/<slug>.json` (answer keys) | you | `eval/scorecard.py`, `eval/label.py` |
 | `eval/labels/<slug>/<run_id>.json` | `eval/label.py` | `eval/scorecard.py` |
-| `eval/agree/<slug>/<answer>-<answer>.json` | `eval/agree.py` | `eval/agree.py` |
-| `eval/agree/<slug>/<answer>-<answer>.no-answer.json` (what the session printed on a try with no answer) | `eval/agree.py` | you |
-| `MANIFEST.json` | you | the answer-key guard in `pipeline/run.py` (`--keys`) |
-| `.env` with an AI gateway's `AI_GATEWAY_URL` and `AI_GATEWAY_TOKEN` | you | `pipeline/read.py`, for each variable not set in the environment |
-| `runs/<slug>/<run_id>/` | `pipeline/run.py` (`--runs`) | `eval/scorecard.py` |
+| `MANIFEST.json` | you | the answer-key guard in `tools/sandbox.py` |
+| `runs/<slug>/<run_id>/` | you, from a finished reading | `eval/scorecard.py`, `eval/label.py` |
 | `reviews/tools/github_text_guard.py`, which holds the private values | you | `tools/check_post.py` |
 
-The flags in brackets point at another folder. Without `MANIFEST.json` the guard says in one line that it had
-nothing to check, and the run goes on.
+Without `MANIFEST.json` the guard says in one line that it had nothing to check, and the reading goes on.
 
 ## Boundary
 
 The run folder is the only thing `pipeline/` and `api/` share. No file under `api/` imports `pipeline`, and no file
 under `pipeline/` imports `api`; `tests/test_boundary.py` fails otherwise.
 
-The result format is defined once, in `app/src/types/bundle.ts`. The reading prompt stops before the fields the
-quality pass adds. `eval/typecheck.py` checks bundles against the whole file with the app's `tsc`.
+The result format is defined once, in `app/src/types/bundle.ts`. `eval/typecheck.py` checks bundles against it with the
+app's `tsc`.
 
 ## Check
 
@@ -243,13 +227,12 @@ Finland only by a reviewed apply, which the variable `APPLIED` records; until th
 ```
 .venv/bin/python -I eval/scorecard.py --check
 .venv/bin/python -I eval/label.py <slug>
-.venv/bin/python -I eval/compare.py ~/estim-os-data/runs/<slug>/<run_id> <step>
 .venv/bin/python -I eval/typecheck.py ~/estim-os-data/runs/<slug>/<run_id>/bundle.json
 ```
 
 `eval/scorecard.py` prints one table over the latest finished run of each test tender. A run is finished when its
-result was built from the records now in its `calls/`. A run whose step was asked again with `--only`, or whose record
-was changed by hand, is not judged until it is continued. `eval/label.py` labels no such run. The test tenders, the
+result was built from the records now in its `calls/`. A run whose record was changed by hand is not judged.
+`eval/label.py` labels no such run. The test tenders, the
 baseline, the known misses, the known false flags and the answer keys are data, so they live in `$ESTIM_DATA/eval/`
 and not in this repository. Only `eval/` reads them.
 

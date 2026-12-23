@@ -3,6 +3,7 @@ whether the button takes the number. On invented posts and small invented sheets
 import json
 
 import pytest
+from reader import pdf
 from test_managed_service import (  # noqa: F401
     answer,
     authorize,
@@ -15,8 +16,7 @@ from test_managed_service import (  # noqa: F401
     uploaded,
 )
 from test_membership import firm, member
-from test_rerun import pdf
-from test_workers import SHARED, a4_pdf
+from test_pages import SHARED
 
 from api import reading
 from pipeline import drawings
@@ -164,7 +164,7 @@ def test_a_finished_reading_has_the_count_beside_its_posts_and_opens_the_sheet(o
     grant(owner, company, pid)
     authorize(owner, company)
     tender = {f"{i}.pdf": pdf([f"Installera {i} uttag", "Angebud", "Pris kr"]) for i in (1, 2)}
-    sheet = a4_pdf([["A1p", "Hall", "A1p", "A1p monteras i tak", "A1p"], SHARED, SHARED], "0 0 1684 1191")
+    sheet = pdf(["A1p", "Hall", "A1p", "A1p monteras i tak", "A1p"], SHARED, SHARED, box="0 0 1684 1191")
     url = uploaded(user, company, {**tender, "3.pdf": sheet})
     cloud, env = environment
     cloud.model = lamps

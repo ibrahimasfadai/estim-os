@@ -2,15 +2,12 @@
 where it runs over two lines, and boxes the part of each line it takes.
 
 A PDF's page text, which the model reads, writes the hyphen of a word broken over two lines as U+FFFE and joins the
-word; the printed lines split it and leave the hyphen out. A quote that copies the U+FFFE is kept with the word joined
-and boxed on both lines."""
-import sys
-from pathlib import Path
-
+word; the printed lines split it and leave the hyphen out. A quote that copies the U+FFFE is kept as the lines print it
+and boxed on both."""
 import pytest
+from reader import built
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pipeline.check import build, resolve_quote
+from pipeline.check import resolve_quote
 
 PAGE = [[10, 10, 80, 2, "Arbetet omfattar komplett installation av"],
         [10, 13, 60, 2, "14 st Hager Witty Pro laddboxar (11 kW,"],
@@ -54,19 +51,20 @@ BROKEN = [[10, 34, 60, 2, "Kabelstegen monteras under bjälk"], [10, 37, 55, 2, 
 def check(q):
     intake = {"files": [{"id": "D1", "name": "Beskrivning.pdf", "sha256": "a", "kind": "pdf",
                          "pages": [{"p": 1, "text": "\ufffe".join(line[4] for line in BROKEN)}]}]}
-    draft = {"krav": [{"id": "K1", "kind": "arbete", "text": "", "refs": [{"d": "D1", "p": 1, "q": q}]}]}
-    bundle, report, _ = build(draft, intake, {"D1": [BROKEN]}, "test", "2026-01-01T00:00:00+00:00", {}, {})
+    ref = {"d": "D1", "p": 1, "line": 1, "endLine": 2, "q": q}
+    draft = {"krav": [{"id": "K1", "kind": "arbete", "text": "", "refs": [ref]}]}
+    bundle, report, _ = built(draft, intake, {"D1": [BROKEN]})
     return bundle["krav"][0]["refs"], report
 
 
 @pytest.mark.parametrize("quote, kept", [
-    ("monteras under bjälk\ufffe laget i hela", "monteras under bjälklaget i hela"),
-    ("bjälk\ufffelaget", "bjälklaget"),
+    ("monteras under bjälk\ufffe laget i hela", "monteras under bjälk\nlaget i hela"),
+    ("bjälk\ufffelaget", "bjälk\nlaget"),
 ])
-def test_a_quote_across_a_line_break_hyphen_is_kept_joined_and_boxed_on_both_lines(quote, kept):
+def test_a_quote_across_a_line_break_hyphen_is_kept_as_printed_and_boxed_on_both_lines(quote, kept):
     refs, report = check(quote)
     assert report["dropped"] == []
-    assert refs == [{"d": "D1", "p": 1, "q": kept}]
+    assert refs == [{"d": "D1", "p": 1, "line": 1, "endLine": 2, "q": kept}]
     assert [r[1] for r in resolve_quote([BROKEN], 1, kept) or []] == [34, 37]
 
 

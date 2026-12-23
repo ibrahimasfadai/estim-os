@@ -1,4 +1,4 @@
-// An estimator's way through the product, on the real API, database, worker and live reader: log in, upload the
+// An estimator's way through the product, on the real API, database, worker and reader: log in, upload the
 // invented tender in tests/tender, wait while it is read, open the estimate, see a post's source, fill in what the
 // tender does not say and download the calculation. Only Google and its model are stand-ins (./dev).
 import { test } from '@playwright/test'

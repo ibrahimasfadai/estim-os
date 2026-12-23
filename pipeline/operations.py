@@ -1,28 +1,27 @@
-"""Recorded operations for the development reading. One path for generation, decisions and embeddings."""
-import fcntl
+"""Recorded operations. One path for generation and decisions."""
 import hashlib
 import json
 import math
 import time
 from collections.abc import Callable
-from contextlib import nullcontext, suppress
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from pipeline import Refused, evidence, load, save, step_events
+from pipeline import evidence, fast_extract, load, save, step_events
 from pipeline.check import WORKBOOK_AMOUNT
 from pipeline.intake import MASK
 from pipeline.read import (
+    MODEL,
+    OUT,
     ROUTES,
-    Choice,
-    InvalidReply,
-    Only,
+    THINKING,
+    Gateway,
     Page,
     Reader,
     SiblingStopped,
     Stop,
-    Vertex,
     distinct_keys,
     step_of,
     valid_usage,
@@ -31,10 +30,6 @@ from pipeline.read import (
 
 class Split(Exception):
     """A saved overflow asks for the two halves instead, including on resume."""
-
-
-class Pending(Exception):
-    """Planning cannot construct a dependent request until the missing answer arrives."""
 
 
 class UnverifiedForm(ValueError):
@@ -48,7 +43,7 @@ def prior_form(call, rejected):
             and all(first[k] == call[k] for k in ("run", "invocation", "model", "step", "request", "takes")),
             "mismatched form retry")
     answer = json.loads(first["answer"], object_pairs_hook=distinct_keys)
-    shape(answer, evidence.schema("form"))
+    shape(answer, evidence.SCHEMAS["form"])
     return answer
 
 
@@ -85,17 +80,11 @@ def shape(value: Any, schema: dict) -> None:
             raise ValueError("unknown schema type")
 
 
-def auxiliary(model: str, body: dict, answer: dict) -> dict:
-    usage = answer.get("usage")
-    require(valid_usage(usage), "missing usage")
-    if ROUTES[model] == "embed":
-        v = answer.get("vector")
-        require(isinstance(v, list) and all(type(n) in (int, float) for n in v)
-                and 0 < math.hypot(*v) < math.inf, "invalid embedding")
-    else:
-        ps = answer.get("probabilities")
-        require(isinstance(ps, dict) and ps.keys() == body["questions"].keys()
-                and all(type(n) in (float, int) and 0 <= n <= 1 for n in ps.values()), "invalid decision IDs or values")
+def decision(body: dict, answer: dict) -> dict:
+    require(valid_usage(answer.get("usage")), "missing usage")
+    ps = answer.get("probabilities")
+    require(isinstance(ps, dict) and ps.keys() == body["questions"].keys()
+            and all(type(n) in (float, int) and 0 <= n <= 1 for n in ps.values()), "invalid decision IDs or values")
     return answer
 
 
@@ -174,26 +163,23 @@ def input_digest(request: dict, takes) -> str:
     return hashlib.sha256(json.dumps([request, takes], sort_keys=True).encode()).hexdigest()
 
 
-def verify_dispatches(run: Path, *, raw_answers: bool = False) -> None:
-    """Bind each saved answer to its ordered HTTP attempts, before reuse and again before publication.
+def verify_dispatches(run: Path) -> None:
+    """Bind each saved answer to its ordered attempts, before reuse and again before publication.
 
     A cancelled invocation can leave starts, or even finished requests without a saved answer. They still
     count towards spend. No saved answer may claim a different worker's receipt or omit one of its retries.
     """
     starts, ends, groups = {}, {}, {}
     who = ("run", "run_id", "invocation", "step", "kind", "model", "retry")
-    identity = (*who, "segment", "post_try")
-    current = run / "attempts.jsonl"
+    identity = (*who, "segment")
+    history = run / "attempts.jsonl"
     try:
-        for path in [current, *sorted((run / "inherited").glob("*.jsonl"))]:
-            if not path.is_file():
-                continue
-            with path.open() as ledger:
+        if history.is_file():
+            with history.open() as ledger:
                 for line in ledger:
                     row = json.loads(line, object_pairs_hook=distinct_keys)
-                    if path == current:
-                        require(row["run"] == f"{run.parent.name}/{run.name}", "wrong attempt run")
-                    require(row["run_id"] == row["run"].rsplit("/", 1)[-1], "wrong attempt run ID")
+                    require(row["run"] == f"{run.parent.name}/{run.name}", "wrong attempt run")
+                    require(row["run_id"] == run.name, "wrong attempt run ID")
                     if row["event"] == "experiment":
                         continue
                     key = row["id"]
@@ -220,34 +206,24 @@ def verify_dispatches(run: Path, *, raw_answers: bool = False) -> None:
             require(call["kind"] == ROUTES.get(call["model"], "generate") and type(call["retry"]) is int
                     and call["retry"] >= 0, "wrong attempt route")
             digest = input_digest(call["request"], call["takes"])
-            segment, post_try, paid = 1, 1, []
+            segment, paid = 1, []
             for key in ids:
                 end = ends[key]
                 require(end.get("inputs_sha256", digest) == digest, "wrong attempt inputs")
-                require((end["segment"], end["post_try"]) == (segment, post_try), "wrong attempt order")
-                if end.get("gateway") == "invalid":
-                    require(end["status"] == 502 and key == ids[-1] and call.get("invalid") == "gateway",
-                            "wrong invalid attempt")
-                if end["status"] == 200 or end.get("gateway") == "invalid":
+                require(end["segment"] == segment, "wrong attempt order")
+                if end["status"] == 200:
                     paid.append(end)
-                    segment, post_try = segment + 1, 1
-                elif not end.get("held"):
-                    post_try += 1
-            invalid = end.get("gateway") == "invalid"
-            if raw_answers and end["status"] == 200:
+                    segment += 1
+            if end["status"] == 200:
                 require(end.get("answer_sha256") == hashlib.sha256(call["answer"].encode()).hexdigest(),
                         "saved answer differs from receipt")
-            require(len(paid) == call.get("segments", 1) and invalid == (call["finish"] == "INVALID"),
-                    "wrong segment count")
+            require(len(paid) == call.get("segments", 1), "wrong segment count")
             if not path.name.endswith(".incomplete.json"):
                 require(call["step"] == step_of(path.name) and call["finish"] == "STOP" and end["status"] == 200,
                         "wrong successful attempt")
-            if invalid and "usage" not in end:
-                require("usage" not in call, "unexpected invalid receipt")
-            else:
-                require(valid_usage(call["usage"]) and all(valid_usage(r.get("usage")) for r in paid)
-                        and all(sum(r["usage"][k] for r in paid) == n for k, n in call["usage"].items()),
-                        "wrong attempt usage")
+            require(valid_usage(call["usage"]) and all(valid_usage(r.get("usage")) for r in paid)
+                    and all(sum(r["usage"][k] for r in paid) == n for k, n in call["usage"].items()),
+                    "wrong attempt usage")
     except (ValueError, KeyError, TypeError, AttributeError, OSError) as error:
         raise Stop("record", f"invalid dispatch history: {error}") from None
 
@@ -266,32 +242,10 @@ def split_record(run: Path, step: str, marker: dict) -> dict:
         raise Stop("record", f"{step}: invalid split: {error}") from None
 
 
-def replacement(run: Path, *, unpublish: bool = False) -> None:
-    """Check before a live request and again immediately before changing a finished generation.
-
-    The app removes .replaceable before listing the run as finished. Older runs without this permission
-    are protected too.
-    """
-    bundle = run / "bundle.json"
-    if not bundle.is_file():
-        return
-    marker = run / ".replaceable"
-    with suppress(FileNotFoundError), marker.open("rb") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        # The app may have unlinked the marker while we waited on its open file.
-        if marker.is_file():
-            if unpublish:
-                bundle.unlink(missing_ok=True)
-            return
-    raise Refused("settings", f"refused: {run.parent.name}/{run.name} is published and may be pinned by the "
-                  f"app. Use --from {run} with a different --run-id, or start a new run")
-
-
 class Operations:
     def __init__(self, reader: Reader, lines: dict):
         self.reader, self.lines = reader, lines
-        self.quality = reader.fast and (reader.integrated or {}).get("quality") is True
-        verify_dispatches(reader.run, raw_answers=self.quality)
+        verify_dispatches(reader.run)
         self.corrections: dict[str, dict] = {}
         self.drawing_reviews: dict[Page, list] = {}
         self.dependencies: dict[str, list] = {}
@@ -299,103 +253,62 @@ class Operations:
         self.dropped: dict[str, list] = {}
         self.missing: dict[str, str] = {}
         self.failed: BaseException | None = None
-        self.sources: dict[str, tuple[int, str]] = {}
         self.lists: tuple = ()
         self.decisions: set[str] = set()
-        self.embeddings: set[str] = set()
         self.workbooks = {f["id"]: f for f in reader.intake["files"] if f["kind"] == "xlsx"}
 
     def stop(self, error: BaseException) -> None:
         with self.reader.lock:
             gateway = self.reader.gateway
             if self.failed is None or isinstance(self.failed, SiblingStopped):
-                # The refusal header stops dispatch before its body has arrived. A different
-                # worker may finish in that interval. Let the refusing request supply the reason.
-                if gateway and gateway.refused and not (isinstance(error, Stop) and error.reason == "gateway"):
-                    self.failed = SiblingStopped()
-                else:
-                    self.failed = error
+                self.failed = error
             if gateway:
                 gateway.stopped.set()
 
-    def gateway(self) -> Vertex:
+    def gateway(self) -> Gateway:
         r = self.reader
         with r.lock:
             if self.failed:
                 raise self.failed
+            assert r.direct
             if not r.gateway:
-                try:
-                    replacement(r.run)
-                    r.gateway = Vertex(f"{r.run.parent.name}/{r.run.name}", r.files, r.run,
-                                       pilot=True, fast=r.fast, direct=r.direct)
-                except BaseException as error:
-                    self.failed = error
-                    raise
+                r.gateway = Gateway(r.run, r.files, r.direct)
             return r.gateway
 
-    def source(self, index: int, text: str, step: str) -> None:
-        with self.reader.lock:
-            self.sources[text] = min((index, step), self.sources.get(text, (index, step)))
-
     def ask(self, step: str, model: str, body: dict) -> dict:
-        """Callback for Advisor. The question and row IDs in the request are part of the cache key."""
+        """The question and row IDs in the request are part of the cache key."""
         kind, _, number = step.rpartition("-")
-        base = {"embed": 1_000_000, "decision-price": 2_000_000, "decision-pair": 3_000_000}[kind]
+        base = {"decision-price": 2_000_000, "decision-pair": 3_000_000}[kind]
         with self.reader.lock:
-            if kind == "embed":
-                self.embeddings.add(step)
-                takes = (self.sources[body["text"]][1],)
-            else:
-                self.decisions.add(step)
-                takes = self.lists if kind == "decision-price" else (*self.lists, *sorted(self.embeddings))
-        text = masked(body["text"]) if kind == "embed" else _masked_json(json.loads(body["text"]), self.workbooks)
-        body = {**body, "text": text}
-        return self.operation(base + int(number), step, model, body, takes, lambda a: auxiliary(model, body, a))
+            self.decisions.add(step)
+        body = {**body, "text": _masked_json(json.loads(body["text"]), self.workbooks)}
+        return self.operation(base + int(number), step, model, body, self.lists, lambda a: decision(body, a))
 
     def generate(self, index: int, step: str, task: str, head: str, instruction: str, pages: frozenset[Page],
                  extra: list, takes: tuple, validate: Callable[[dict], None], *, reused: frozenset[tuple] = frozenset(),
                  selections: dict[int, dict] | None = None,
                  correct: Callable[[dict], dict | None] | None = None,
                  table: list[tuple[str, dict]] | None = None,
-                 section: str | None = None, thinking: str = "medium", limit: int = 65536, split: bool = False) -> dict:
+                 section: str | None = None, limit: int = OUT, split: bool = False) -> dict:
         r = self.reader
-        if r.fast:
-            thinking = "low"
-        if self.quality:
-            spec = evidence.schema(task, quality=True, legacy_frame=selections is None)
-            if r.stored and step in r.found:
-                saved = load(r.found[step])["request"]["generationConfig"]["responseSchema"]
-                if saved != spec:
-                    raise Stop("record", f"{step}: mismatched response schema")
-        elif r.stored and step in r.found:
-            spec = load(r.found[step])["request"]["generationConfig"]["responseSchema"]
-        else:
-            spec = evidence.schema(task)
+        spec = evidence.SCHEMAS[task]
+        stored = load(r.found[step])["request"] if r.stored and step in r.found else None
+        if stored and stored["generationConfig"]["responseSchema"] != spec:
+            raise Stop("record", f"{step}: mismatched response schema")
         rules = evidence.SOURCE_RULES if selections is None else evidence.CELL_RULES
         parts = [{"text": head + "\n" + rules}]
         if not r.stored:
-            parts.extend(r.chosen(Choice(pages, pages)))
+            parts.extend(r.chosen(pages))
         # A checked reference can contain the printed amount again. Mask it before forwarding the text.
         forwarded = frozenset((*where, masked_quote(where[0], q, self.workbooks)) for *where, q in reused)
         parts.extend(extra)
         parts.append({"text": instruction})
         request = {"contents": [{"role": "user", "parts": parts}],
                    "generationConfig": {"responseMimeType": "application/json", "responseSchema": spec,
-                                        "maxOutputTokens": limit, "thinkingConfig": {"thinkingLevel": thinking}}}
-        if selections is not None and (r.stored or r.plan or r.only not in (None, step)) and step in r.found:
-            # A stored number must still identify the same source, even when another step was rerun.
-            prior = load(r.found[step])["request"]
-            previous = prior["generationConfig"]["responseSchema"]
-            if r.plan and previous == evidence.schema("frame", quality=True, legacy_frame=True):
-                # Show that today's request changed, but read yesterday's answer in its own format.
-                spec, selections = previous, None
-            elif previous != spec or prior["contents"][0]["parts"][1:-1] != extra:
-                if r.plan and previous == spec:
-                    with r.lock:
-                        r.changing.add(step)
-                        r.planned.append((index, f"{step}: asked, planner inputs changed"))
-                    raise Pending
-                raise Stop("record", f"{step}: planner inputs changed")
+                                        "maxOutputTokens": limit, "thinkingConfig": {"thinkingLevel": THINKING}}}
+        # A stored number must still identify the same source.
+        if selections is not None and stored and stored["contents"][0]["parts"][1:-1] != extra:
+            raise Stop("record", f"{step}: planner inputs changed")
 
         def checked(answer):
             # Resolve form slots first so the failed attempt retains every missing or unverifiable source,
@@ -403,13 +316,11 @@ class Operations:
             if task != "form":
                 shape(answer, spec)
             if task in ("drawing", "extract_fast"):
-                from pipeline import fast_extract
                 answer = fast_extract.expand(task, answer)
-                if self.quality and fast_extract.copied_markers(request):
-                    fast_extract.restore_markers(answer, self.lines, pages, self.workbooks)
+                fast_extract.restore_markers(answer, self.lines, pages, self.workbooks)
             result, dropped = evidence.resolve(answer, self.lines, pages, step, reused=forwarded, selections=selections,
-                                               redacted=frozenset(self.workbooks), quality=self.quality)
-            if r.fast and task == "frame" and any(d["ref"] is not None for d in dropped):
+                                               redacted=frozenset(self.workbooks))
+            if task == "frame" and any(d["ref"] is not None for d in dropped):
                 raise evidence.ChangedCitation(dropped)
             with r.lock:
                 self.dropped[step] = dropped
@@ -419,12 +330,12 @@ class Operations:
                 if not all(len(raw["refs"]) == len(field["refs"]) > 0
                            and (not raw["answer"] or len(raw["answer"]["refs"]) == len(field["answer"]["refs"]) > 0)
                            for raw, field in zip(answer["form"], result["form"], strict=True)):
-                    error = UnverifiedForm if self.quality and extra else ValueError
+                    error = UnverifiedForm if extra else ValueError
                     raise error("missing or unverified form label or answer")
             # Only the checked copy can change. Keep the provider reply intact for replay, including failed attempts.
-            change = correct(result) if self.quality and correct else None
+            change = correct(result) if correct else None
             validate(result)
-            if self.quality and task == "extract_fast" and table and not any(p["form"] for p in result["sidor"]):
+            if table and not any(p["form"] for p in result["sidor"]):
                 # Never replace a failed citation. A rejection on another row cannot erase this one's context.
                 for raw, row in zip(answer["krav"], result["krav"], strict=True):
                     if len(raw["refs"]) == len(row["refs"]) and (context := fast_extract.row_context(row, table)):
@@ -434,7 +345,7 @@ class Operations:
                     self.corrections[step] = change
             return result
 
-        return self.operation(index, step, r.model, request, takes, checked, section, split)
+        return self.operation(index, step, MODEL, request, takes, checked, section, split)
 
     def operation(self, index: int, step: str, model: str, request: dict, takes: tuple, check: Callable[[dict], dict],
                   section: str | None = None, split: bool = False) -> dict:
@@ -442,14 +353,11 @@ class Operations:
         old = r.found.get(step)
         record = load(old) if old else None
         path = r.run / "calls" / f"{index:07d}-{step}.json"
-        frozen = r.stored or r.only not in (None, step)
         marker = r.run / "splits" / f"{step}.json"
         if split and not record and marker.is_file():
             committed = load(marker)
             previous = split_record(r.run, step, committed)
-            if frozen or (previous["request"] == request and previous["model"] == model):
-                if r.only == step:
-                    raise Only(f"{step}: this request already split, so nothing was asked")
+            if r.stored or (previous["request"] == request and previous["model"] == model):
                 with r.lock:
                     self.splits[step] = committed
                 raise Split
@@ -462,28 +370,16 @@ class Operations:
         with r.lock:
             self.dependencies[step] = list(takes)
         same = record and record["request"] == request and record["model"] == model
-        if r.plan:
-            with r.lock:
-                if not same or r.changing.intersection(takes):
-                    r.changing.add(step)
-                    why = "request or model differs" if not same else "depends on changes"
-                    if not record:
-                        why = "no record"
-                    r.planned.append((index, f"{step}: asked, {why}"))
-            if not record:
-                raise Pending
-        if frozen or same or r.plan:
+        if r.stored or same:
             if not record or not old:
-                raise Stop("record" if r.stored else "only", f"step {step} has no record to give its answer")
+                raise Stop("record", f"step {step} has no record to give its answer")
             if record["step"] != step or record["finish"] != "STOP" or record["model"] != model:
                 raise Stop("record", f"{step}: mismatched record")
             with r.lock:
                 r.used.add(old)
-            if r.only == step:
-                raise Only(f"{step}: its request is the one its record holds, so nothing was asked")
             try:
                 answer = check(json.loads(record["answer"], object_pairs_hook=distinct_keys))
-                if self.quality and step.startswith("form-") and "prior_form" in record:
+                if "prior_form" in record:
                     prior = (load(p) for p in old.parent.glob(f"*-{step}.*incomplete.json"))
                     answer["prior_form"] = prior_form(record, prior)
                 return answer
@@ -510,8 +406,6 @@ class Operations:
             with r.lock:
                 del self.dependencies[step]
             raise Split
-        if r.only:
-            raise Only(f"{step}: asked, the new answer is in {path}")
         return answer
 
     def live(self, path: Path, old: Path | None, step: str, model: str, request: dict, takes: tuple,
@@ -523,7 +417,7 @@ class Operations:
         bad = path.with_suffix(".incomplete.json")
 
         def keep(record: dict) -> Path:
-            # Never move an overflow record out from under a completed split, even for a failed --only.
+            # Never move an overflow record out from under a completed split.
             target = path.with_suffix(f".{time.time_ns()}.incomplete.json") if bad.exists() else bad
             with r.lock:
                 if dropped := self.dropped.pop(step, None):
@@ -534,7 +428,7 @@ class Operations:
         digest = input_digest(request, takes)
         first_form = None
         refused = 0
-        last = 1 + (r.direct.extra.get(step, 0) if r.direct else 0)
+        last = 1 + gateway.direct.extra.get(step, 0)
         for attempt in range(last + 1):
             trace = gateway.begin(attempt, digest)
             trace.update(kind=ROUTES.get(model, "generate"), takes=list(takes))
@@ -550,19 +444,7 @@ class Operations:
                               "seconds": round((datetime.now(UTC) - t0).total_seconds(), 4), "request": request,
                               "answer": json.dumps(raw), "usage": raw.get("usage"), "finish": "STOP"}
                 else:
-                    thinking = request["generationConfig"]["thinkingConfig"]["thinkingLevel"]
-                    record, raw = r._answer(gateway, step, request, model, thinking)
-            except InvalidReply as invalid:
-                partial = invalid.partial or {}
-                failed = {**trace, "step": step, "model": model, "started": started, "request": request,
-                          "seconds": round((datetime.now(UTC) - t0).total_seconds(), 4),
-                          "segments": partial.get("segments", 0) + 1,
-                          "answer": '{"error":"invalid"}', "finish": "INVALID", "invalid": "gateway", "split": False}
-                if invalid.usage:
-                    failed["usage"] = {k: n + partial.get("usage", {}).get(k, 0) for k, n in invalid.usage.items()}
-                keep(failed)
-                if attempt == last or not invalid.usage:
-                    raise
+                    record, raw = r.answer(gateway, step, request, model)
             except Stop as stopped:
                 if stopped.partial:
                     keep({**stopped.partial, **trace, "interrupted": stopped.reason, "split": False})
@@ -575,10 +457,10 @@ class Operations:
                         raise ValueError("incomplete response")
                     answer = check(raw)
                 except (ValueError, KeyError, TypeError, OverflowError) as error:
-                    divide = cut and split and not r.only
+                    divide = cut and split
                     if isinstance(error, evidence.ChangedCitation):
                         record["dropped"] = error.dropped
-                    record.update(split=bool(divide), invalid=str(error))
+                    record.update(split=divide, invalid=str(error))
                     kept = keep(record)
                     if isinstance(error, UnverifiedForm) and record.get("dropped"):
                         first_form = record
@@ -586,7 +468,7 @@ class Operations:
                         self.commit_split(step, kept, old)
                         raise Split from None
                     refused += record["finish"].startswith("STOP")
-                    if refused == 2 and not r.only and (step in ("frame", "reconcile") or step.startswith("posts-")):
+                    if refused == 2 and (step in ("frame", "reconcile") or step.startswith("posts-")):
                         with r.lock:
                             self.missing[step] = str(error)
                             del self.dependencies[step]
@@ -597,8 +479,6 @@ class Operations:
                     if first_form:
                         record["prior_form"] = first_form["attempt_ids"]
                         answer["prior_form"] = prior_form(record, [first_form])
-                    # --only leaves the previous result intact until a replacement is ready.
-                    replacement(r.run, unpublish=True)
                     if old:
                         r.put_aside(old)
                     save(path, record)
@@ -612,7 +492,6 @@ class Operations:
 
     def commit_split(self, step: str, kept: Path, old: Path | None) -> None:
         marker = {"file": kept.name, "sha256": hashlib.sha256(kept.read_bytes()).hexdigest()}
-        replacement(self.reader.run, unpublish=True)
         save(self.reader.run / "splits" / f"{step}.json", marker)
         if old:
             self.reader.put_aside(old)
@@ -622,24 +501,20 @@ class Operations:
     def provenance(self) -> dict:
         """Current dependencies can change while the paid request and its original inputs remain identical."""
         r = self.reader
-        if not r.plan:
-            verify_dispatches(r.run, raw_answers=self.quality)
-            if set(self.dependencies) != {step_of(p.name) for p in r.used} or any(
-                    not set(steps) <= self.dependencies.keys() for steps in self.dependencies.values()):
-                raise Stop("record", "unresolved dependencies")
+        verify_dispatches(r.run)
+        if set(self.dependencies) != {step_of(p.name) for p in r.used} or any(
+                not set(steps) <= self.dependencies.keys() for steps in self.dependencies.values()):
+            raise Stop("record", "unresolved dependencies")
         manifest = {"dependencies": dict(sorted(self.dependencies.items())),
-                    "splits": dict(sorted(self.splits.items()))}
-        if self.quality:
-            manifest["corrections"] = dict(sorted(self.corrections.items()))
+                    "splits": dict(sorted(self.splits.items())), "corrections": dict(sorted(self.corrections.items()))}
         if self.missing:
             manifest["missing"] = dict(sorted(self.missing.items()))
         if r.stored:
             audit = load(r.run / "report.json")["integrated"]
             if any(audit.get(k) != v for k, v in manifest.items()):
                 raise Stop("record", "changed dependency or split history or local corrections")
-        elif not (r.plan or r.only):
+        else:
             for path in (r.run / "splits").glob("*.json"):
                 if path.stem not in self.splits:
-                    replacement(r.run, unpublish=True)
                     path.unlink()
         return manifest

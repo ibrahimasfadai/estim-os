@@ -9,21 +9,24 @@ import subprocess
 import sys
 import unicodedata
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from eval.scorecard import HELD, digests, to_label  # noqa: E402
-from pipeline.check import build  # noqa: E402
-from pipeline.read import FORMAT, records  # noqa: E402
+from reader import answering, built, pdf, read_whole, source  # noqa: E402
+
+from ai_gateway.fake import ref, reply  # noqa: E402
+from eval.scorecard import FORMAT, HELD, digests, to_label  # noqa: E402
+from pipeline.read import records  # noqa: E402
 
 NAME = "Beskrivning Ålgården.pdf"
-PAGES = [["Arbetet omfattar laddplatser i garaget.",
+PAGES = [["Arbetet omfattar 1 garage med laddplatser.",
           "Entreprenören ska montera sex laddboxar.",
           "Lastbalansering ingår för samtliga laddplatser.",
           "Skyltning sker enligt beställarens anvisning."],
-         ["Plan 2, källare.",
+         ["Plan 2 källare 6 laddplatser.",
           "Lastbalansering ingår för samtliga laddplatser."]]
 LINES = [[[10, 10 + 3 * i, 70, 2, t] for i, t in enumerate(page)] for page in PAGES]
 INTAKE = {"files": [{"id": "D1", "name": NAME, "sha256": "a", "kind": "pdf",
@@ -38,7 +41,17 @@ TAKEN, OPEN = ONE, [(1, "Lastbalansering ingår")]
 ENTRIES = (("arbete", True, TAKEN), ("arbete", False, OPEN))  # (kind, post 1.1 takes it, its places) per entry
 
 
-def result(unit="st", q=1, cites=ONE, entries=ENTRIES, aside=(), qty="Plan 2, källare", labels=None, edit=None):
+def numbered(node) -> Any:
+    """The draft with the printed lines each source stands on, as the reader writes it."""
+    if isinstance(node, list):
+        return [numbered(x) for x in node]
+    if not isinstance(node, dict):
+        return node
+    return source({"D1": LINES}, node["d"], node["p"], node["q"]) if "q" in node and "d" in node else {
+        k: numbered(v) for k, v in node.items()}
+
+
+def result(unit="st", q=1, cites=ONE, entries=ENTRIES, aside=(), qty="källare 6 laddplatser", labels=None, edit=None):
     """(bundle, report, guides, label index) of the invented tender, 19 h in 2 posts, as the check step builds them.
     Post 1.1, 6 st, cites the (page, quote) places in cites, by default page 1 line 1, and takes its quantity from the
     quote qty on page 2, by default line 0. Page 2 is a drawing when labels is its label index, in b/labels.json. The
@@ -47,21 +60,23 @@ def result(unit="st", q=1, cites=ONE, entries=ENTRIES, aside=(), qty="Plan 2, k�
     line 2 again, are cited by nothing. The frame sets aside the entries whose ids are in aside. Post 1.2, q in unit,
     has two quotes the check step drops, so it has only the one for its quantity, on page 1 line 0. edit, when given, is
     called with the draft before the check step builds the result."""
-    missing = [{"d": "D1", "p": 1, "q": "Detta står inte i handlingen"}, {"d": "D1", "p": 1, "q": "Inte heller detta"}]
-    krav = [{"id": f"K{n}", "text": "", "cat": cat, "refs": [{"d": "D1", "p": p, "q": c} for p, c in places]}
+    def ref(p, q):
+        return {"d": "D1", "p": p, "q": q}
+    krav = [{"id": f"K{n}", "text": "", "cat": cat, "refs": [ref(p, c) for p, c in places]}
             for n, (cat, _, places) in enumerate(entries, 1)]
     draft = {"sections": [{"k": "1", "name": "Laddning"}], "krav": krav,
              "aside": [{"id": k, "why": "test"} for k in aside],
              "outline": [{"nr": "1.1", "krav": [f"K{n}" for n, (_, taken, _) in enumerate(entries, 1) if taken]}],
              "posts": [{"nr": "1.1", "sec": "1", "name": "Laddbox", "q": 6, "unit": "st", "t": 2.5, "lvl": "B",
-                        "ingar": "Laddbox med fäste", "refs": [{"d": "D1", "p": p, "q": c} for p, c in cites],
-                        "qtyRefs": [{"d": "D1", "p": 2, "q": qty}]},
+                        "ingar": "Laddbox med fäste", "refs": [ref(p, c) for p, c in cites],
+                        "qtyRefs": [ref(2, qty)]},
                        {"nr": "1.2", "sec": "1", "name": "Lastbalansering", "q": q, "unit": unit, "t": 4, "lvl": "B",
-                        "refs": missing, "qtyRefs": [{"d": "D1", "p": 1, "q": "Arbetet omfattar laddplatser"}]}]}
+                        "refs": [ref(1, "Detta står inte i handlingen"), ref(1, "Inte heller detta")],
+                        "qtyRefs": [ref(1, "Arbetet omfattar 1 garage")]}]}
     if edit:
         edit(draft)
     index = {} if labels is None else {"D1": {"2": labels}}
-    return *build(draft, INTAKE, {"D1": LINES}, "brf-test", "2026-01-01T00:00:00+00:00", index, {}), index
+    return *built(numbered(draft), INTAKE, {"D1": LINES}, index), index
 
 
 # result's run, built from no record: 2 quotes dropped, 19 h all marked B in 2 posts, 2 entries and nothing else
@@ -85,7 +100,7 @@ def make_run(runs: Path, run_id="20260101-000000", **kw) -> Path:
 
 def scorecard(tmp: Path, baseline: dict, *flags: str, jobs=("brf-test",), misses=None, false_flags=None,
               holds=None, key=None, labels=None, unit="st", q=1, cites=ONE, entries=ENTRIES, aside=(),
-              qty="Plan 2, källare", index=None, change=None, edit=None):
+              qty="källare 6 laddplatser", index=None, change=None, edit=None):
     """The scorecard's output on make_run's run, which change, when given, is called with first."""
     run = make_run(tmp / "test runs", unit=unit, q=q, cites=cites, entries=entries, aside=aside, qty=qty,
                    labels=index, edit=edit)
@@ -153,11 +168,7 @@ def test_job_without_finished_run_fails(tmp_path):
     out = scorecard(tmp_path, {"brf-test": BASE, "kv-test": {"quotes dropped": 0}}, "--check",
                     jobs=("brf-test", "kv-test"))
     assert out.returncode == 1
-    assert "FAIL kv-test: no finished run" in out.stdout
-    cmd = out.stdout.split("check again: ")[1].splitlines()[0]
-    assert shlex.split(cmd) == [".venv/bin/python", "-I", "pipeline/run.py",
-                                str(tmp_path / "projects" / "kv-test" / "the tender"), "kv-test",
-                                "--runs", str(tmp_path / "test runs")]
+    assert "FAIL kv-test: no finished run" in out.stdout and "Put a reading of the tender there" in out.stdout
 
 
 def test_without_check_exits_0_whatever_the_numbers(tmp_path):
@@ -417,6 +428,18 @@ def test_the_quote_of_an_entry_set_aside_cites_its_line(tmp_path, aside, state):
     out = scorecard(tmp_path, {}, misses=[miss((1, "Skyltning sker"))], aside=aside,
                     entries=(*ENTRIES, ("material", False, [(1, "Skyltning sker")])))
     assert cell(out, f"known misses {state}") == "1"
+
+
+def test_a_ring_on_a_drawing_covers_no_line(tmp_path):
+    def count_on_drawings(run):    # as the check step adds it: with places, and on a scanned sheet without
+        rings = [{"d": "D1", "p": 1, "r": [[1, 1, 2, 2]]}, {"d": "D1", "p": 2}]
+        bundle = json.loads((run / "bundle.json").read_text())
+        bundle["tables"].append({"id": "drawing-counts", "rows": [{"id": "1", "refs": rings}]})
+        (run / "bundle.json").write_text(json.dumps(bundle))
+
+    out = scorecard(tmp_path, {}, misses=[miss((1, "Skyltning sker"))], change=count_on_drawings)
+    assert out.returncode == 0, out.stdout + out.stderr
+    assert cell(out, "known misses silent") == "1"
 
 
 def test_a_known_miss_without_a_place_is_counted_apart(tmp_path):
@@ -805,11 +828,11 @@ SPOTS = [[10, 20], [30, 20], [50, 20]]
 
 
 @pytest.mark.parametrize(("qty", "index", "row"), [
-    pytest.param("Plan 2, källare", None, ("0", "0", "0"), id="a page that is no drawing"),
+    pytest.param("Plan 2 källare", None, ("0", "0", "0"), id="a page that is no drawing"),
     pytest.param("källare", {}, ("1", "0", "0"), id="a drawing without labels has no count"),
     pytest.param("källare", {"källare": SPOTS}, ("1", "1", "1"), id="a quote that is one label counts its hits"),
     pytest.param("källare", {"källare": SPOTS * 2}, ("1", "1", "0"), id="hits equal to the quantity agree"),
-    pytest.param("Plan 2, källare", {"källare": SPOTS}, ("1", "0", "0"), id="a quote of more than a label"),
+    pytest.param("Plan 2 källare", {"källare": SPOTS}, ("1", "0", "0"), id="a quote of more than a label"),
 ])
 def test_code_counts_the_label_a_drawing_line_quotes(tmp_path, qty, index, row):
     """Post 1.1 is 6 st and takes its quantity from page 2."""
@@ -903,8 +926,8 @@ def test_offer_counts_above_a_guide_count_fails_above_its_baseline(tmp_path, was
     """Code counts only what a post quotes, so a reading that leaves out a sheet can move a miss there."""
     key = {"rows": [{"id": "r1", "what": "Laddbox", "count": 8, "unit": "st"}]}
     bundle = result(qty="källare", labels={"källare": SPOTS * 2}, edit=guided)[0]
-    base = {**BASE, "parts": digests(bundle), "counted rows": 1, "offer rows missing": 0, "offer counts off": 0,
-            "offer counts above a guide count": was}
+    base = {**BASE, "parts": digests(bundle), "counted rows": 1, "hours A": 15, "offer rows missing": 0,
+            "offer counts off": 0, "offer counts above a guide count": was}
     out = scorecard(tmp_path, {"brf-test": base}, "--check", key=key, labels=[trial(r1=["1.1"])] * 2, qty="källare",
                     index={"källare": SPOTS * 2}, edit=guided)
     assert out.returncode == code, out.stdout + out.stderr
@@ -933,11 +956,40 @@ def built_from_a_frame(run: Path) -> Path:
 ], ids=["a step asked again", "a record taken away", "a record added", "a report from before"])
 def test_the_scorecard_does_not_judge_a_run_whose_result_does_not_come_from_its_records(tmp_path, change, says):
     """A run whose records changed after its result was built, or whose report does not say what it was built from,
-    is not judged: --check fails with a line that names the run and the step, and says how to continue it."""
+    is not judged: --check fails with a line that names the run and the step."""
     out = scorecard(tmp_path, {"brf-test": BASE}, "--check", change=lambda run: change(run, built_from_a_frame(run)))
     assert out.returncode == 1 and cell(out, "run") == "no finished run"
-    assert f"FAIL brf-test: run 20260101-000000 is not judged: {says}. Continue it" in out.stdout
-    assert "--run-id 20260101-000000" in out.stdout and "no finished run in" not in out.stdout
+    assert f"FAIL brf-test: run 20260101-000000 is not judged: {says}. Put a newer reading of" in out.stdout
+    assert "no finished run in" not in out.stdout
+
+
+def older_shape(run: Path) -> None:
+    record = next((run / "calls").glob("*-frame.json"))
+    call = json.loads(record.read_text())
+    del call["request"]["generationConfig"]["responseSchema"]["properties"]["aside"]
+    record.write_text(json.dumps(call))
+    report = json.loads((run / "report.json").read_text())
+    (run / "report.json").write_text(json.dumps({**report, "calls": records(run)}))
+
+
+def other_settings(run: Path) -> None:
+    meta = json.loads((run / "run.json").read_text())
+    meta["settings"]["integrated"]["quality"] = False
+    (run / "run.json").write_text(json.dumps(meta))
+
+
+@pytest.mark.parametrize(("edit", "says"), [
+    (lambda run: None, None),
+    (older_shape, "step frame was asked for an answer of another shape than today's"),
+    (other_settings, "it was read with other settings than today's"),
+], ids=["today's reader", "an older shape", "other settings"])
+def test_a_reading_of_another_version_of_the_reader_is_not_judged(tmp_path, edit, says):
+    def change(run: Path) -> None:
+        houses = {f"Hus {i}.pdf": pdf([ref(i)["q"], "Angebud", "Pris kr"]) for i in (1, 2)}
+        edit(read_whole(tmp_path / "tender", run.with_name("30000101-000000"), houses, answering(reply)))
+    out = scorecard(tmp_path, {"brf-test": BASE}, "--check", change=change)
+    assert cell(out, "run") == ("20260101-000000" if says else "30000101-000000")
+    assert (f"FAIL brf-test: run 30000101-000000 is not judged: {says}." in out.stdout) == bool(says)
 
 
 # An invented result format: an example by a field, two on one, an object and a number, one in a comment of its own,

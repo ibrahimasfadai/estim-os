@@ -28,10 +28,11 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from reader import built, parts_of, source  # noqa: E402
+
 from pipeline import intake as intake_module  # noqa: E402
-from pipeline.check import _norm, build, resolve_quote  # noqa: E402
-from pipeline.intake import FONT, file_check, intake, workers  # noqa: E402
-from pipeline.read import tender_parts  # noqa: E402
+from pipeline.check import _norm, resolve_quote  # noqa: E402
+from pipeline.intake import FONT, file_check, intake  # noqa: E402
 
 TEXT = ["Elcentralen placeras i förrådet på entréplan.", "Kabelstegar monteras ovan undertak i korridoren.",
         "Samtliga uttag i köket ska vara jordade, 16 A.", "Ljusarmaturer i trapphuset styrs av närvarogivare."]
@@ -135,7 +136,7 @@ def read(tmp_path: Path, make) -> tuple[dict, list, dict]:
     tender = tmp_path / "tender"
     tender.mkdir()
     make(tender / "Sida.pdf")
-    data = intake(tender, tmp_path / "run", False, workers())
+    data = intake(tender, tmp_path / "run")
     b = tmp_path / "run" / "b"
     lines = json.loads((b / "lines" / "D1.json").read_text())
     return data["files"][0]["pages"][0], lines[0], json.loads((b / "manifest.json").read_text())["docs"]["D1"]
@@ -145,7 +146,7 @@ def test_a_scanned_page_gets_lines_on_its_words_and_its_quotes_are_checked(tmp_p
     tender = tmp_path / "tender"
     tender.mkdir()
     boxes = scan(tender / "Inskannad beskrivning.pdf")
-    data = intake(tender, tmp_path / "run", False, workers())
+    data = intake(tender, tmp_path / "run")
     page = data["files"][0]["pages"][0]
     lines = json.loads((tmp_path / "run" / "b" / "lines" / "D1.json").read_text())
     assert [_norm(t) for t in TEXT] == [_norm(ln[4]) for ln in lines[0]]
@@ -155,13 +156,13 @@ def test_a_scanned_page_gets_lines_on_its_words_and_its_quotes_are_checked(tmp_p
         assert all(abs(a - b) < 0.3 for a, b in zip((x, y, x + w, y + h), (box[0], box[1], box[0] + box[2],
                                                                             box[1] + box[3]), strict=True))
 
-    true, false = "monteras ovan undertak i korridoren", "monteras ovan undertak i trapphuset"
-    draft = {"krav": [{"id": "K1", "kind": "arbete", "text": "", "refs": [{"d": "D1", "p": 1, "q": true},
-                                                                      {"d": "D1", "p": 1, "q": false}]}]}
-    bundle, report, _ = build(draft, data, {"D1": lines}, "test", "2026-01-01T00:00:00+00:00", {}, {})
-    assert bundle["krav"][0]["refs"] == [{"d": "D1", "p": 1, "q": true}]
-    assert [(d["ref"]["q"], d["why"]) for d in report["dropped"]] == [(false, "quote not found")]
-    [rect] = resolve_quote(lines, 1, true) or [[]]
+    true, false = (source({"D1": lines}, "D1", 1, f"monteras ovan undertak i {place}")
+                   for place in ("korridoren", "trapphuset"))
+    draft = {"krav": [{"id": "K1", "kind": "arbete", "text": "", "refs": [true, false]}]}
+    bundle, report, _ = built(draft, data, {"D1": lines})
+    assert bundle["krav"][0]["refs"] == [true]
+    assert [(d["ref"]["q"], d["why"]) for d in report["dropped"]] == [(false["q"], "quote not found")]
+    [rect] = resolve_quote(lines, 1, true["q"]) or [[]]
     x, y, w, h = rect
     line = boxes[1]
     assert line[0] < x and x + w <= line[0] + line[2] + 1 and abs(y - line[1]) < 0.3
@@ -205,7 +206,7 @@ def test_an_image_file_is_one_page_read_from_its_picture_and_sent_to_the_model_a
     img, boxes = drawn()
     img = img.resize((W * 3 // 2, H * 3 // 2), Image.Resampling.LANCZOS)     # scanned at 300 dpi
     img.convert(mode).save(tender / name, dpi=(300, 300))
-    data = intake(tender, tmp_path / "run", False, workers())
+    data = intake(tender, tmp_path / "run")
     [f] = data["files"]
     b = tmp_path / "run" / "b"
     lines = json.loads((b / "lines" / "D1.json").read_text())
@@ -217,15 +218,15 @@ def test_an_image_file_is_one_page_read_from_its_picture_and_sent_to_the_model_a
 
     true, false = "Samtliga uttag i köket ska vara jordade", "Samtliga uttag i hallen ska vara jordade"
     draft = {"flags": [{"id": "F1", "kind": "notering", "title": "", "desc": "", "posts": [],
-                        "refs": [{"d": "D1", "p": 1, "q": true}, {"d": "D1", "p": 1, "q": false}]}]}
-    bundle, report, _ = build(draft, data, {"D1": lines}, "test", "2026-01-01T00:00:00+00:00", {}, {})
-    assert bundle["flags"][0]["refs"] == [{"d": "D1", "p": 1, "q": true}]
+                        "refs": [source({"D1": lines}, "D1", 1, q) for q in (true, false)]}]}
+    bundle, report, _ = built(draft, data, {"D1": lines})
+    assert bundle["flags"][0]["refs"] == [source({"D1": lines}, "D1", 1, true)]
     assert [d["ref"]["q"] for d in report["dropped"]] == [false]
     [(x, y, _, _)] = resolve_quote(lines, 1, true) or [[]]
     assert abs(y - boxes[2][1]) < 0.3 and abs(x - boxes[2][0]) < 0.3                          # on the drawn words
     assert (bundle["docs"][0]["kind"], bundle["files"][0].get("doc")) == ("pdf", "D1") and "unrendered" not in bundle
 
-    parts, files = tender_parts(data, b.parent)
+    parts, files = parts_of(data, b.parent)
     picture = hashlib.sha256((b / "pages" / "D1-1.webp").read_bytes()).hexdigest()
     assert parts[1:] == [{"text": f"[bifogad bild: D1 | {name}]"},
                          {"inline_data": {"mime_type": "image/webp", "sha256": picture}}]
@@ -245,8 +246,8 @@ def test_each_image_file_sends_its_own_picture(tmp_path):
     tender.mkdir()
     note("Elcentral A1").save(tender / "Plan 1.png")
     note("Kabelstege K2").save(tender / "Plan 2.png")
-    data = intake(tender, tmp_path / "run", False, workers())
-    parts, files = tender_parts(data, tmp_path / "run")
+    data = intake(tender, tmp_path / "run")
+    parts, files = parts_of(data, tmp_path / "run")
     pictures = {f["id"]: (tmp_path / "run" / "b" / "pages" / f"{f['id']}-1.webp").read_bytes() for f in data["files"]}
     assert len(set(pictures.values())) == 2
     for f in data["files"]:
@@ -263,7 +264,7 @@ def test_a_see_through_picture_is_laid_on_white(tmp_path):
     clear = Image.new("RGBA", ink.size, (0, 0, 0, 0))                          # see-through black, text opaque
     clear.putalpha(ink.point([255 - v for v in range(256)]))
     clear.save(tender / "Skiss.png")
-    data = intake(tender, tmp_path / "run", False, workers())
+    data = intake(tender, tmp_path / "run")
     page = Image.open(tmp_path / "run" / "b" / "pages" / "D1-1.webp").convert("L")
     assert page.getpixel((5, 5)) == 255 and "Elcentral" in data["files"][0]["pages"][0]["text"]
 
@@ -280,12 +281,11 @@ def test_a_picture_pil_refuses_makes_its_file_unread_and_the_rest_is_read(tmp_pa
         (tender / "Plan 2.png").write_bytes(raw.getvalue())
     else:
         (tender / "Plan 2.png").write_bytes(raw.getvalue()[:len(raw.getvalue()) // 2])
-    data = intake(tender, tmp_path / "run", False, workers())
+    data = intake(tender, tmp_path / "run")
     assert [(f["name"], f["kind"], len(f["pages"])) for f in data["files"]] == [("Plan 1.png", "image", 1),
                                                                               ("Plan 2.png", "unread", 0)]
     assert [(f["name"], f.get("reason")) for f in file_check(data)] == [("Plan 1.png", None), ("Plan 2.png", "broken")]
-    bundle, *_ = build({}, data, {"D1": json.loads((tmp_path / "run" / "b" / "lines" / "D1.json").read_text())},
-                      "test", "2026-01-01T00:00:00+00:00", {}, {})
+    bundle, *_ = built({}, data, {"D1": json.loads((tmp_path / "run" / "b" / "lines" / "D1.json").read_text())})
     assert "unrendered" not in bundle      # the file check names it, and the result says nothing of its own
 
 
@@ -293,12 +293,11 @@ def test_a_file_of_two_pictures_reads_the_first_and_lists_the_second_as_not_read
     tender = tmp_path / "tender"
     tender.mkdir()
     note("Elcentral A1").save(tender / "Ritning.tif", save_all=True, append_images=[note("Kabelstege K2")])
-    data = intake(tender, tmp_path / "run", False, workers())
+    data = intake(tender, tmp_path / "run")
     [f] = data["files"]
     assert f["kind"] == "image" and len(f["pages"]) == 1 and f["pages"][0]["pictures"] == 2
     assert "Elcentral" in f["pages"][0]["text"] and "Kabelstege" not in f["pages"][0]["text"]
-    bundle, *_ = build({}, data, {"D1": json.loads((tmp_path / "run" / "b" / "lines" / "D1.json").read_text())},
-                      "test", "2026-01-01T00:00:00+00:00", {}, {})
+    bundle, *_ = built({}, data, {"D1": json.loads((tmp_path / "run" / "b" / "lines" / "D1.json").read_text())})
     assert [(u["label"], u["files"]) for u in bundle["unrendered"]] == [("TIF, bild 2 och följande", 1)]
 
 
@@ -308,7 +307,7 @@ def test_a_scanned_page_with_nothing_on_it_has_no_text_and_the_rest_is_read(tmp_
     tender.mkdir()
     Image.new("L", (W, H), shade).save(tender / "Baksida.pdf", resolution=200)
     scan(tender / "Beskrivning.pdf")
-    data = intake(tender, tmp_path / "run", False, workers())
+    data = intake(tender, tmp_path / "run")
     b = tmp_path / "run" / "b"
     back, text = data["files"]
     assert back["pages"] == [{"p": 1, "w": 595, "h": 842, "text": "", "ocr": True}]
@@ -323,7 +322,7 @@ def test_an_image_file_with_nothing_on_it_has_no_text_and_the_rest_is_read(tmp_p
     tender.mkdir()
     note("Elcentral A1").save(tender / "Plan.png")
     Image.new("L", (900, 300), 255).save(tender / "Tom.png")
-    data = intake(tender, tmp_path / "run", False, workers())
+    data = intake(tender, tmp_path / "run")
     plan, empty = data["files"]
     assert "Elcentral" in plan["pages"][0]["text"]
     assert (empty["kind"], empty["pages"][0]["text"], empty["pages"][0]["ocr"]) == ("image", "", True)
@@ -337,7 +336,7 @@ def test_a_tesseract_without_its_language_model_ends_the_reading(tmp_path, monke
     tender.mkdir()
     scan(tender / "Beskrivning.pdf")
     with pytest.raises(RuntimeError):
-        intake(tender, tmp_path / "run", False, workers())
+        intake(tender, tmp_path / "run")
 
 
 def test_the_file_check_counts_the_drawing_pages_and_the_empty_pages_of_a_file_read_from_the_picture():

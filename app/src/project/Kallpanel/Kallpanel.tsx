@@ -75,9 +75,7 @@ export default function Kallpanel() {
 
   if (hidden) return null
   // the viewer takes its share (ui.split), and the room a short context card leaves free
-  // drawings get at least two thirds of the column
-  const isDrawing = !!shown && b.docs.find((d) => d.id === shown.d)?.view === 'deepzoom'
-  const sp = Math.max(split || SPLIT_DEFAULT, isDrawing ? 0.66 : 0)
+  const sp = split || SPLIT_DEFAULT
   // until the estimator drags it, the page keeps 300 px under the viewer's head on a small laptop screen
   const viewerH = dims.body ? Math.round(Math.min(dims.body - 18 - 96, Math.max(sp * dims.body, split ? 0 : 420, dims.body - 18 - dims.content - 16))) : 0
   const wide = panel === 'wide'

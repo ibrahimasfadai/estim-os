@@ -1,5 +1,5 @@
 /**
- * Resolve a verbatim quote to line boxes on a page. Shared by the Källpanel and scripts/validate.ts.
+ * Resolve a verbatim quote to line boxes on a page. For the pages the Källpanel and Underlag show.
  * Matching ignores case, whitespace, soft hyphens and line-break hyphenation, and can span lines.
  * Boxes are trimmed to the quoted part of the first and last line (proportional to characters).
  */
@@ -135,13 +135,12 @@ export const refLabel = (r: Ref, short: (doc: string) => string, pages?: (doc: s
 
 /** Stable identity of a ref, for "is this chip the one shown". */
 export const refKey = (r: Ref | null | undefined) =>
-  r ? [r.d, r.p, r.line, r.endLine, r.q ?? '', (r.sym?.codes ?? []).join('+'), r.sym?.preset ?? '', (r.rows ?? []).join('+'), (r.r ?? []).map((x) => x.join(',')).join(';')].join('|') : ''
+  r ? [r.d, r.p, r.line, r.endLine, r.q ?? '', (r.r ?? []).map((x) => x.join(',')).join(';')].join('|') : ''
 
 export const sameRef = (a: Ref | null | undefined, b: Ref | null | undefined) => !!a && !!b && refKey(a) === refKey(b)
 
-/** Where a source shows: its page, and on a drawing or a list the symbols or rows it lights. */
-const placeKey = (r: Ref) => [r.d, r.p, (r.sym?.codes ?? []).join('+'), r.sym?.preset ?? '', (r.rows ?? []).join('+')].join('|')
-export const samePlace = (a: Ref | null | undefined, b: Ref | null | undefined) => !!a && !!b && placeKey(a) === placeKey(b)
+/** Whether two sources show on the same page. */
+export const samePlace = (a: Ref | null | undefined, b: Ref | null | undefined) => !!a && !!b && a.d === b.d && a.p === b.p
 
 /** Each page once, by its first source, in order: a chip and a step of the viewer each. */
 export const distinctPlaces = (refs: Ref[]) => refs.filter((r, i) => refs.findIndex((x) => samePlace(x, r)) === i)

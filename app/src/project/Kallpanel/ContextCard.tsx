@@ -1,14 +1,12 @@
 /** The top of the Källpanel: what is selected, its key facts, its sources and what it relates to. */
 import { FIELD_FILL, FLAG_KIND, anbudLists, type KravKey, SET_ASIDE, basisText, byColleague, fieldFill, kindLabel, kravKey, noSourceText, origin, sectionUnknown, sourceLabel, tSource, uncountedPost, unknownQty } from '../../lib/truth'
-import { tabOpen } from '../../app/nav'
 import { useState, type CSSProperties, type ReactNode } from 'react'
-import { Check, FileText, Package } from 'lucide-react'
+import { FileText, Package } from 'lucide-react'
 import type { Doc, Flag, Post, ProjectBundle, Ref } from '../../types/bundle'
 import type { PostCalc } from '../../types/calc'
 import { anbudField, refsOf, useProject } from '../context'
-import { useStore } from '../../state/store'
-import { fmtDate, fmtH, fmtNum, fmtT, plural } from '../../lib/format'
-import { fmtH1, fmtQ, serieOf, useGoTab } from '../tabs/parts/ov-shared'
+import { fmtH, fmtNum, fmtT, plural } from '../../lib/format'
+import { fmtH1, fmtQ, serieOf } from '../tabs/parts/ov-shared'
 import { KR_ST } from '../tabs/parts/kr-status'
 import { chipNames, distinctPlaces, quoted, refKey, refLabel, samePlace, sameRef } from '../../lib/refs'
 import { LevelChip } from '../../ui/LevelChip'
@@ -36,7 +34,7 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
   const guides = useGuides(id)
   const short = (d: string) => docOf(d)?.short ?? d
   const pages = (d: string) => docOf(d)?.pages.length ?? 0
-  const places = distinctPlaces([...countFrom(b.posts.find((x) => sel === `p:${x.nr}`)), ...refsOf(b, sel)])
+  const places = distinctPlaces(refsOf(b, sel))
   const names = chipNames(places, (r) => refLabel(r, short, pages))
   const name = (r: Ref) => names.get(refKey(places.find((x) => samePlace(x, r)) ?? r)) ?? refLabel(r, short, pages)
   const summary = (r: Ref) => docOf(r.d)?.pages[r.p - 1]?.summary
@@ -76,12 +74,11 @@ export function ContextCard({ sel, shown, onPulse, sectionRefs }: CardProps) {
           <PostLinks nrs={r.posts ?? []} />
         </Card>
       }
-      case 'sym': return <SymCard doc={a} code={c} />
       case 'anbf': {
         const f = anbudField(b, a); if (!f) return null
         const who = fieldFill(f)
         return <Card kind="Anbudsformulär" glyph={who === 'tender' ? 'check' : 'ring'} title={f.label} chips={chips(refsOf(b, sel))}>
-          <Facts rows={[['Fylls i', who ? FIELD_FILL[who] : undefined], ['Värde', f.kind === 'readonly' ? f.value : undefined]]} />
+          <Facts rows={[['Fylls i', FIELD_FILL[who]], ['Värde', f.kind === 'readonly' ? f.value : undefined]]} />
         </Card>
       }
       case 'prod': {
@@ -130,14 +127,11 @@ function flagTag(b: ProjectBundle, f: Flag): { label: string; glyph: GlyphKind; 
 
 type Chips = (refs: Ref[], small?: boolean) => ReactNode[]
 
-/** The drawing a post's count is taken from, a chip like any page: a click shows it with the counted symbols marked. */
-const countFrom = (p: Post | undefined): Ref[] => (p?.qFrom ? [{ d: p.qFrom.doc, p: 1, sym: { codes: p.qFrom.codes } }] : [])
-
 function PostCard({ p, chips }: { p: Post; chips: Chips }) {
   const { id, calc, b, select, review, edits, correct, saved, doc } = useProject()
   const me = useMe((s) => s.me?.email)
   const colleague = byColleague(review, p.nr, me)
-  const qtyRefs = [...countFrom(p), ...(p.qtyRefs ?? [])]
+  const qtyRefs = p.qtyRefs ?? []
   const guide = useGuides(id)?.posts[p.nr]
   const pc = calc.posts[p.nr]
   const lvl = pc?.lvl ?? p.lvl
@@ -145,7 +139,7 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
   // post's other pages; Antalet, for a stated count its text pages and for a counted one its lists and drawings
   // (reference design §19)
   const all = [...qtyRefs, ...p.refs]
-  const counted = (r: Ref) => { const d = doc(r.d); return !!r.sym || !!r.rows || (!!d && (isList(d) || isDrawing(d))) }
+  const counted = (r: Ref) => { const d = doc(r.d); return !!d && (isList(d) || isDrawing(d)) }
   const said = distinctPlaces(p.refs.filter((r) => !counted(r)))
   const lev = (said.length ? said : distinctPlaces([...p.refs, ...qtyRefs])).slice(0, 4)
   const from = distinctPlaces(lvl === 'B' ? all.filter((r) => !counted(r)) : lvl === 'R' ? all.filter(counted) : []).slice(0, 4)
@@ -155,7 +149,7 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
   const formula = postFormula(p, pc)
   const rel = b.flags.filter((f) => f.posts.includes(p.nr)).map((f) => ({ ...flagTag(b, f), color: 'var(--ink-2)', text: f.title, go: () => select(`f:${f.id}`) }))
   const asked = rel.filter((x) => x.listed), checks = rel.filter((x) => !x.listed)
-  const qtySrc = p.formula ? `Räknas som ${p.formula.label}` : origin(lvl, pc?.q, undefined, colleague)?.label ?? LV[lvl].label
+  const qtySrc = p.formula ? `Räknas som ${p.formula.label}` : origin(lvl, pc?.q, colleague)?.label ?? LV[lvl].label
   // a changed quantity says what estim had (D61); an assumed one what estim counted with (reference design §19)
   const fx = p.formula?.label ?? (p.q != null ? `${fmtQ(p.q)} ${p.unit}` : null)
   const told = basisText(p, b.tables)
@@ -174,7 +168,6 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
     else done()
   }
   // Tiden: time per unit and whether the series factor applies (reference design d.tSrc / d.tBasis)
-  const goTab = useGoTab()
   const t = pc?.t ?? p.t
   const unitW = p.unit === 'lgh' ? 'lägenhet' : p.unit === 'st' ? 'styck' : p.unit
   const ser = serieOf(b, (nr) => calc.posts[nr]?.t ?? 0)
@@ -224,7 +217,7 @@ function PostCard({ p, chips }: { p: Post; chips: Chips }) {
           <span style={{ color: 'var(--ink-2)', lineHeight: '22px' }}>Tiden</span>
           <span data-testid="post-tiden" style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2, lineHeight: 1.45, paddingTop: 2 }}>
             <span className="num">{fmtT(t)} h per {unitW} · {tSource()}</span>
-            <span style={{ color: 'var(--ink-2)', fontSize: 12.5 }}>{tBasis}{!review && tabOpen('installningar', false) && <> <button className="b" onClick={() => goTab('installningar')} style={{ fontSize: 12.5, color: 'var(--ink)', textDecoration: 'underline', textDecorationColor: 'rgba(23,22,43,.25)', textUnderlineOffset: 3 }}>{serOn ? 'Ändra serieeffekt' : 'Inställningar'}</button></>}</span>
+            <span style={{ color: 'var(--ink-2)', fontSize: 12.5 }}>{tBasis}</span>
           </span>
         </>}
         {p.pctOf && <><span style={{ color: 'var(--ink-2)' }}>Räknas på</span><span style={{ lineHeight: 1.5 }}>{p.pctOf.label}</span></>}
@@ -384,26 +377,6 @@ function CheckCard({ id, chips }: { id: string; chips: Chips }) {
   </Card>
 }
 
-function SymCard({ doc, code }: { doc: string; code: string }) {
-  const { b, sym, symCounts, st, id } = useProject()
-  const patch = useStore((s) => s.patch)
-  const sf = sym[doc]
-  const l = sf?.legend.find((x) => x.code === code)
-  const n = symCounts[doc]?.[code] ?? 0
-  const li = sf ? sf.legend.findIndex((x) => x.code === code) : -1
-  const sp = sf ? sf.boxes.filter((bx) => bx[4] === li && bx[5] === 1).length : 0
-  const acc = st.accepted[`${doc}:${code}`]
-  const posts = b.posts.filter((p) => p.qFrom?.doc === doc && p.qFrom.codes.includes(code)).map((p) => p.nr)
-  const d = b.docs.find((x) => x.id === doc)
-  return <Card kind="Beteckning på ritningen" glyph={sp ? 'ring' : 'check-light'} title={`${code}${l?.label ? ` · ${l.label}` : ''}`} text={d?.sheet ? `${d.sheet.code} · ${d.sheet.title}` : d?.name}>
-    <Facts rows={[['Antal', <span key="antal" className="num">{fmtNum(n)} st</span>], ['Status', sp === n && sp > 0 ? (acc ? 'Godkänt av dig' : LV.SP.label) : sp ? `Räknad · ${sp} förslag` : 'Räknad ur ritningens text']]} />
-    {sp > 0 && (acc
-      ? <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, fontSize: 13, color: 'var(--ink-2)' }}><Check size={14} strokeWidth={1.6} color="#5E8A70" />Godkänt av dig {fmtDate(acc.slice(0, 10), false)}<button className="b" onClick={() => patch(id, (s) => { delete s.accepted[`${doc}:${code}`] })} style={{ marginLeft: 'auto', fontWeight: 500, fontSize: 13 }}>Ångra</button></div>
-      : <button className="btnp" onClick={() => patch(id, (s) => { s.accepted[`${doc}:${code}`] = new Date().toISOString() })} style={{ height: 34, fontSize: 13, marginTop: 12 }}>Godkänn antalet</button>)}
-    <PostLinks nrs={posts} />
-  </Card>
-}
-
 /** Nothing chosen, also while a page opened from Underlag shows below: its boxes choose a post. */
 function Empty() {
   return (
@@ -530,9 +503,8 @@ export function postFormula(p: Post, pc: PostCalc | undefined): string | null {
 
 export function pageTag(d: Doc | undefined, p: number) {
   if (!d) return `s. ${p}`
-  if (d.view === 'table') return 'Lista'
   if (d.pages.length > 1) return `s. ${p}`
-  return d.view === 'deepzoom' || d.type.toLowerCase().includes('ritning') ? 'Ritning' : 's. 1'
+  return d.type.toLowerCase().includes('ritning') ? 'Ritning' : 's. 1'
 }
 
 /** Pages referenced by a section's posts, with how many posts point at each. */

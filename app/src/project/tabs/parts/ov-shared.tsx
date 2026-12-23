@@ -109,7 +109,7 @@ export function kpiUnit(label: string): string | null {
   return M[l] ?? null
 }
 
-/** The series factor: a negative % post over the typrum (Ekorren 2.9). pct is the reduction in %, posts the posts it covers. */
+/** The series factor: a negative % post over the typrum. pct is the reduction in %, posts the posts it covers. */
 export function serieOf(b: { posts: { nr: string; name: string; unit: string; t: number; pctOf?: { posts?: string[]; secs?: string[] } }[] }, rate?: (nr: string) => number) {
   const p = b.posts.find((x) => x.unit === '%' && /serie/i.test(x.name) && x.pctOf)
   if (!p) return null

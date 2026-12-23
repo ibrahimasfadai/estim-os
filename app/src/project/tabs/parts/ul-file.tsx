@@ -13,8 +13,6 @@ import { hitOn, keptPages, onDrawing, stepPage, thingsOn, type Thing } from '../
 import { isList, pageKind, type PageKind } from './ul-docs'
 import { useLines } from '../../../viewers/data'
 import { PageSheet, rectBoxes, stacked, usePage, type ViewBox } from '../../../viewers/PageView'
-import { TableView } from '../../../viewers/TableView'
-import { DeepZoomView } from '../../../viewers/DeepZoomView'
 import { pageLabel } from '../../Kallpanel/SourceViewer'
 import { SEL_BG } from './an-ui'
 import { StatusGlyph } from '../../../ui/StatusGlyph'
@@ -71,7 +69,7 @@ export function BackPill({ back }: { back: Back }) {
 }
 
 export function OneFile({ at, files }: { at: FileAt; files: FileFirst[] }) {
-  const { id, b, m, sel, review } = useProject()
+  const { b, m, sel, review } = useProject()
   const { hit, go } = useFileAt()
   const doc = b.docs.find((d) => d.id === at.d)!
   const pages = pagesOf(m, doc)
@@ -94,7 +92,6 @@ export function OneFile({ at, files }: { at: FileAt; files: FileFirst[] }) {
   const parts = COUNT.flatMap(([k, one, many]) => { const n = things.filter((t) => t.kind === k).length; return n ? [plural(n, one, many)] : [] })
   // the sources to show dark: those of the item picked, and the one a link opened at
   const mine = distinct([...refsOf(b, sel), ...(hit ? [hit] : [])]).filter((r) => r.d === doc.id && r.p === p)
-  const fk = `${sel ?? ''}#${p}`
 
   return (
     <section className="card" data-testid="ul-view" style={{ overflow: 'hidden', display: 'flex', flexWrap: 'wrap' }}>
@@ -105,19 +102,13 @@ export function OneFile({ at, files }: { at: FileAt; files: FileFirst[] }) {
             <button className="ib" style={ib} onClick={prev} disabled={!prev} aria-label="Föregående sida"><ChevronLeft size={16} strokeWidth={1.6} /></button>
             <span className="num" style={{ minWidth: 84, textAlign: 'center', fontSize: 13, color: 'var(--ink-2)' }}>{pageLabel(doc, p, pages)}</span>
             <button className="ib" style={ib} onClick={next} disabled={!next} aria-label="Nästa sida"><ChevronRight size={16} strokeWidth={1.6} /></button>
-            {doc.view === 'page' && <>
-              <button className="ib" style={{ ...ib, marginLeft: 6 }} onClick={() => zoomBy(1 / 1.25)} disabled={zoom <= ZMIN + 0.001} aria-label="Zooma ut"><Minus size={15} strokeWidth={1.6} /></button>
-              <span className="num" style={{ minWidth: 44, textAlign: 'center', fontSize: 13, color: 'var(--ink-2)' }}>{`${Math.round(zoom * 100)} %`}</span>
-              <button className="ib" style={ib} onClick={() => zoomBy(1.25)} disabled={zoom >= ZMAX - 0.001} aria-label="Zooma in"><Plus size={15} strokeWidth={1.6} /></button>
-            </>}
+            <button className="ib" style={{ ...ib, marginLeft: 6 }} onClick={() => zoomBy(1 / 1.25)} disabled={zoom <= ZMIN + 0.001} aria-label="Zooma ut"><Minus size={15} strokeWidth={1.6} /></button>
+            <span className="num" style={{ minWidth: 44, textAlign: 'center', fontSize: 13, color: 'var(--ink-2)' }}>{`${Math.round(zoom * 100)} %`}</span>
+            <button className="ib" style={ib} onClick={() => zoomBy(1.25)} disabled={zoom >= ZMAX - 0.001} aria-label="Zooma in"><Plus size={15} strokeWidth={1.6} /></button>
           </span>
         </div>
         <div style={{ height: '76vh', minHeight: 320, display: 'flex', flexDirection: 'column' }}>
-          {doc.view === 'table'
-            ? <TableView id={id} doc={doc} p={p} rows={mine.flatMap((r) => r.rows ?? [])} focusKey={fk} />
-            : doc.view === 'deepzoom'
-              ? <DeepZoomView key={doc.id} id={id} doc={doc} header={null} open={(s, r) => go({ d: r.d, p: r.p }, s, r)} codes={mine.find((r) => r.sym)?.sym?.codes} focusKey={fk} />
-              : <Page doc={doc} p={p} things={things} mine={mine} linked={!!hit} zoom={zoom} focusKey={fk} onPick={pick} />}
+          <Page doc={doc} p={p} things={things} mine={mine} linked={!!hit} zoom={zoom} focusKey={`${sel ?? ''}#${p}`} onPick={pick} />
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '11px 18px', borderTop: '1px solid var(--row)', fontSize: 12.5, color: 'var(--ink-2)' }}>
           <StatusGlyph kind={KIND[kind].glyph} />{`Den här sidan: ${KIND[kind].name}${parts.length ? ` · ${parts.join(', ')}` : ''}`}

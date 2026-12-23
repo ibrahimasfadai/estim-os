@@ -11,6 +11,7 @@
     "test": "bun test src",
     "validate": "bun scripts/validate.ts --selftest && bun scripts/validate.ts",
     "unused": "knip",
+    "e2e": "playwright test -c e2e",
     "e2e:live": "playwright test -c e2e-live",
     "preview": "vite preview --port 4173"
   },
@@ -18,7 +19,6 @@
     "@fontsource-variable/outfit": "^5.3.1",
     "exceljs": "^4.4.0",
     "lucide-react": "^1.88.0",
-    "openseadragon": "^6.1.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router": "^8.5.3",

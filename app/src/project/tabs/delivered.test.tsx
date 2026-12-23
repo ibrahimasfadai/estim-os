@@ -44,7 +44,7 @@ function answer(b: ProjectBundle, hours: Record<string, number>, total: number):
 function show(Tab: ComponentType, b: ProjectBundle, review: Review | null, edits: ProjectCtx['edits'] = 'quantity', sel: string | null = null) {
   const calc = reviewCalc(b, review ?? answer(b, {}, 0))
   const ctx: ProjectCtx = {
-    id: b.meta.id, b, m: { id: b.meta.id, docs: {} }, files: null, st: emptyProj(), calc, sym: {}, symCounts: {},
+    id: b.meta.id, b, m: { id: b.meta.id, docs: {} }, files: null, st: emptyProj(), calc,
     doc: (d) => b.docs.find((x) => x.id === d), sel, select: () => {}, fold: () => {}, target: null, openRef: () => {},
     review, edits, correct: () => {}, reload: async () => {}, saved: async () => null,
   }
@@ -60,6 +60,10 @@ function tag(html: string, id: string) {
 /** Each row whose test id starts with prefix, by the rest of its id, up to the next such row. */
 const rowsOf = (html: string, prefix: string): Record<string, string> =>
   Object.fromEntries(html.split(`data-testid="${prefix}`).slice(1).map((s) => [s.slice(0, s.indexOf('"')), s]))
+
+/** The result with every row that lacked a post linked to one and no row a question, so Leveranskrav opens on Alla. */
+const linked = (b: ProjectBundle): ProjectBundle =>
+  ({ ...b, krav: b.krav.map((k) => (k.status === 'fraga' || k.status === 'kalkyl' ? { ...k, status: 'kalkyl', posts: k.posts?.length ? k.posts : ['1.1'] } : k)) })
 
 describe('a finished private reading', () => {
   test('opens with the prototype tabs, and Frågor och risker in no navigation', () => {
@@ -121,17 +125,16 @@ describe('a finished private reading', () => {
       flags: stock.flags.map((f) => ({ ...f, refs: [at(...flagLines[f.id])] })),
       krav: stock.krav.map((k) => ({ ...k, refs: k.refs.map(() => at(...(kravLines[k.id] ?? [50, 50]))) })),
     }
-    // K1 shares line 6 with the first question, and K4 line 20 with the first risk. Without the server a question reads as
-    // a row without a post and the list opens on those alone, so here every row is linked to the calculation.
-    const linked = { ...b, krav: b.krav.map((k) => (k.status === 'fraga' ? { ...k, status: 'kalkyl' as const } : k)) }
-    const html = show(Krav, linked, answer(linked, {}, 0))
+    // K1 shares line 6 with the first question, and K4 line 20 with the first risk
+    const all = linked(b)
+    const html = show(Krav, all, answer(all, {}, 0))
     expect(tag(html, 'krav-K1-f:F1')).toContain('href="/p/brf-lonnen/fragor?sel=f%3AF1"')
     expect(tag(html, 'krav-K1-f:F1')).toContain('>Fråga 1')
     expect(tag(html, 'krav-K4-f:F3')).toContain('href="/p/brf-lonnen/fragor?sel=f%3AF3"')
     expect(tag(html, 'krav-K4-f:F3')).toContain('>Risk 1')
     expect(html.split('/fragor?sel=').length).toEqual(3)
     // a requirement that is itself a question leads to it
-    const lists = frLists(b, reviewCalc(b, answer(b, {}, 0)), true)
+    const lists = frLists(b, reviewCalc(b, answer(b, {}, 0)))
     expect(asksOf(b.krav.find((k) => k.id === 'K2')!, lists)).toEqual([{ sel: 'k:K2', label: 'Fråga 3' }])
     // the link lands on the item chosen, among the risks for a risk
     const chosen = 'box-shadow:inset 2px 0 0 #17162B'
@@ -146,7 +149,7 @@ describe('a finished private reading', () => {
   test('Frågor och risker lists the questions, and the notes for the offer as risks, each with what it touches', () => {
     const b = stored('brf-lonnen')
     const calc = reviewCalc(b, answer(b, { '1.1': 9, '1.2': 12, '1.3': 4 }, 25))
-    const lists = frLists(b, calc, true)
+    const lists = frLists(b, calc)
     expect(lists.fragor.map((q) => [q.n, q.sel, q.effect])).toEqual([
       [1, 'f:F1', { kind: 'hours', h: 12 }], [2, 'f:F2', { kind: 'hours', h: 21 }], [3, 'k:K2', { kind: 'hours', h: 4 }]])
     expect(lists.risker.map((r) => [r.n, r.sel, r.effect])).toEqual([[1, 'f:F3', { kind: 'hours', h: 9 }]])
@@ -168,7 +171,7 @@ describe('a finished private reading', () => {
     // 1.4 has no quantity, so it is outside the total and its hours are unknown, alone or beside a post that counts
     const unknown = { ...b, flags: b.flags.map((f) => (f.id === 'F1' ? { ...f, posts: ['1.4'] } : f.id === 'F2' ? { ...f, posts: ['1.1', '1.4'] } : f)) }
     const figures = answer(unknown, { '1.1': 9, '1.2': 12, '1.3': 4, '1.4': 3 }, 25)
-    expect(frLists(unknown, reviewCalc(unknown, figures), true).fragor.map((q) => q.effect)).toEqual([
+    expect(frLists(unknown, reviewCalc(unknown, figures)).fragor.map((q) => q.effect)).toEqual([
       { kind: 'unpriced', nrs: ['1.4'] }, { kind: 'unpriced', nrs: ['1.4'] }, { kind: 'hours', h: 4 }])
     const rows = show(Fragor, unknown, figures)
     expect(rows).toContain('Påverkar 1.4 · pris saknas')
@@ -190,12 +193,8 @@ describe('a finished private reading', () => {
     expect(html.slice(html.indexOf('data-testid="mo-options"'))).toContain('>≈ 1,5 h<')
   })
 
-  /** brf-lonnen with each question linked, so the list opens on Alla. Without the server a question reads as a row
-   * without a post. */
-  const linked = () => { const b = stored('brf-lonnen'); return { ...b, krav: b.krav.map((k) => (k.status === 'fraga' ? { ...k, status: 'kalkyl' as const } : k)) } }
-
   test('Leveranskrav tags a work row a post takes as one that can change the price', () => {
-    const b = linked()
+    const b = linked(stored('brf-lonnen'))
     const row = rowsOf(show(Krav, b, answer(b, {}, 0)), 'krav-K')
     expect(row['1']).toContain('Kopplad till kalkylen')
     expect(row['1']).toContain('Kan påverka priset')
@@ -209,7 +208,7 @@ describe('a finished private reading', () => {
   })
 
   test("Leveranskrav shows no reason under a row; the Källpanel's card keeps it", () => {
-    const b = linked()
+    const b = linked(stored('brf-lonnen'))
     const html = show(Krav, b, answer(b, {}, 0))
     expect(html).toContain('Laddplatserna numreras.')
     expect(html).not.toContain('Beställaren numrerar platserna själv.')
@@ -239,7 +238,5 @@ describe('a finished private reading', () => {
     expect(html).toContain('Timmar totalt')
     expect(html).toContain('612 h')
     expect(html).not.toContain('Tillägg i kalkylen')
-    const kept = show(Installningar, rate, null, 'all')
-    expect(kept).toContain('Tillägg i kalkylen')
   })
 })

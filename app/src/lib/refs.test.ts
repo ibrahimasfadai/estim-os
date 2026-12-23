@@ -19,8 +19,8 @@ test('two different sources of one line never get the same chip name', () => {
     { d: 'D1', p: 4, q: 'Belysningen ses över', label: 'D1 s. 1' },
     { d: 'D1', p: 6, q: 'Jordfelsbrytare typ B', label: 'D1 s. 1' },
     { d: 'D2', p: 1, q: 'LB1' },
-    { d: 'D2', p: 1, sym: { codes: ['LB1'] } },
-    { d: 'D2', p: 1, q: 'LB1', rows: ['r1'] },
+    { d: 'D2', p: 1 },
+    { d: 'D2', p: 1, q: 'LB1', line: 4, endLine: 4 },
   ]
   const got = names(refs)
   expect(new Set(got).size).toBe(refs.length)
@@ -38,7 +38,7 @@ test('one source listed twice is one source, with one name', () => {
 })
 
 test('a text is quoted when a quote of the refs prints it, as resolveQuote matches', () => {
-  const refs: Ref[] = [{ d: 'D1', p: 1, q: 'Laddboxhållare Polebox 270 S' }, { d: 'D1', p: 1, sym: { codes: ['L1'] } }]
+  const refs: Ref[] = [{ d: 'D1', p: 1, q: 'Laddboxhållare Polebox 270 S' }, { d: 'D1', p: 1 }]
   expect(quoted('Polebox 270 S', refs)).toBe(true)
   expect(quoted('POLEBOX  270 s', refs)).toBe(true)
   expect(quoted('POLEBOX-270S', refs)).toBe(false)

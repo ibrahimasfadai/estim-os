@@ -1,10 +1,10 @@
 import type { RuntimeLvl } from './bundle'
 export type Seg = 'B' | 'R' | 'A' | 'I' | 'S'
 /** Where the effective quantity came from. */
-export type QtySource = 'override' | 'formula' | 'qFrom' | 'estimate' | 'q' | 'pct' | 'none'
+export type QtySource = 'override' | 'formula' | 'estimate' | 'q' | 'pct' | 'none'
 export interface PostCalc {
   nr: string
-  q: number | null        // effective quantity (override > formula > qFrom > estimate > q)
+  q: number | null        // effective quantity (override > formula > estimate > q)
   t: number               // effective h/unit (or rate for % posts)
   h: number               // hours = q * t (0 when q is null or post is outside)
   lvl: RuntimeLvl         // effective level after overrides

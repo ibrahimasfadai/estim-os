@@ -1,16 +1,11 @@
 // bun test src/export/model.test.ts
-// Guard: the AnbudDocModel holds no kronor except what the estimator typed and AF text quoted verbatim.
+// Guard: the model of the calculation file holds no kronor, whatever sums the tender's form prints.
 // @ts-ignore bun's test runner types are not part of the app's tsconfig
 import { describe, expect, test } from 'bun:test'
-import type { ProjectBundle } from '../types/bundle'
-import { emptyProj, type ProjState } from '../state/store'
+import { emptyProj } from '../state/store'
 import { computeCalc } from '../lib/calc'
+import { invented } from '../project/invented'
 import { anbudModel, fmtTyped, parseTyped } from './model'
-import kolven from '../projects/kolven'
-import ekorren from '../projects/ekorren'
-import fageln from '../projects/fageln'
-
-const BUNDLES: [string, ProjectBundle][] = [['kolven', kolven], ['ekorren', ekorren], ['fageln', fageln]]
 
 /** A kronor amount: digits followed by kr / kronor / SEK / :- (also tkr, Mkr), or "kr 1 000". */
 const KRONOR = /\d[\d\s\u00A0\u202F.,]*\s*(?:[mtk]?kr|kronor|sek|:-)(?![\p{L}\d])|(?<![\p{L}])kr\.?\s*\d/iu
@@ -23,58 +18,13 @@ function strings(v: unknown, path = '$', out: [string, string][] = []): [string,
   return out
 }
 
-/** Paths that may carry kronor: typed field values and verbatim quotes. */
-function allowed(model: ReturnType<typeof anbudModel>, path: string): boolean {
-  if (/^\$\.sections\[\d+\]\.quote\.text$/.test(path)) return true
-  const m = path.match(/^\$\.sections\[(\d+)\]\.fields\[(\d+)\]\.value$/)
-  if (m) return model.sections[+m[1]].fields[+m[2]].typed
-  return false
-}
-
-function typedState(b: ProjectBundle): ProjState {
-  const st = emptyProj()
-  let n = 1
-  for (const s of b.anbud.sections) for (const f of s.fields ?? []) {
-    if (f.kind === 'price') st.anbud[f.id] = String(1234567 * n++)
-    else if (f.kind === 'number') st.anbud[f.id] = '12'
-    else if (f.kind === 'pct') st.anbud[f.id] = '8,5'
-    else if (f.kind === 'text') st.anbud[f.id] = `Ifyllt ${f.label}`
-  }
-  return st
-}
-
 describe('AnbudDocModel kronor guard', () => {
-  for (const [id, b] of BUNDLES) {
-    test(`${id}: no kronor outside typed values and quotes (empty form)`, () => {
-      const calc = computeCalc(b, emptyProj())
-      const model = anbudModel(b, calc, emptyProj())
-      const bad = strings(model).filter(([p, s]) => KRONOR.test(s) && !allowed(model, p))
-      expect(bad).toEqual([])
-      // nothing is prefilled in a price field
-      for (const s of model.sections) for (const f of s.fields) if (f.kind === 'price') expect(f.value).toBe('')
-    })
-
-    test(`${id}: typed prices print as typed, and nothing else gains kronor`, () => {
-      const st = typedState(b)
-      const calc = computeCalc(b, st)
-      const model = anbudModel(b, calc, st)
-      const bad = strings(model).filter(([p, s]) => KRONOR.test(s) && !allowed(model, p))
-      expect(bad).toEqual([])
-      for (const s of model.sections) for (const f of s.fields) {
-        if (f.kind === 'readonly') continue
-        expect(f.typed).toBe(true)
-        expect(f.value).toBe(fmtTyped(st.anbud[f.id], f.kind))
-        if (f.kind === 'price') expect(parseTyped(f.value)).toBe(parseTyped(st.anbud[f.id]))
-      }
-    })
-
-    test(`${id}: readonly fields carry no price`, () => {
-      for (const s of b.anbud.sections) for (const f of s.fields ?? []) {
-        if (f.kind === 'price') expect(f.value ?? '').toBe('')
-        if (f.kind === 'readonly') expect(KRONOR.test(f.value ?? '')).toBe(false)
-      }
-    })
-  }
+  test('no kronor, with a sum in the form and the hours and quantities changed', () => {
+    expect(strings(invented).some(([, s]) => KRONOR.test(s))).toBe(true)
+    for (const st of [emptyProj(), { ...emptyProj(), overrides: { '1.3': { q: 80 }, '6.3': { t: 1 } } }]) {
+      expect(strings(anbudModel(invented, computeCalc(invented, st))).filter(([, s]) => KRONOR.test(s))).toEqual([])
+    }
+  })
 
   test('the guard itself catches kronor', () => {
     for (const s of ['1 234 kr', '500 000 kronor', '12,5 tkr', '3 Mkr', '100:-', 'kr 400', '144 450 kr']) expect(KRONOR.test(s)).toBe(true)

@@ -131,10 +131,11 @@ settings select the same checks during replay. Earlier results keep their origin
   shows the original quotation separately. Adjacent specifications alone cannot establish supply scope.
   On drawings, the reader sees pairs of nearby labels with their positions. The quantity index counts
   coincident copies of the same printed mark once and keeps recognized legend entries separate.
-- The reader can isolate one conflicting assignment, remove one unused percentage label from a regular post,
-  name a section as its posts are numbered (`01` beside `1.1`) and take off a purchase's link to anything but a
-  sourced material requirement of its own posts. It checks the complete result again and records the change in
-  `integrated.corrections`. The original answer stays bound to its receipt. A disputed assignment stays open.
+- The reader can name a section as its posts are numbered (`01` beside `1.1`) and take off a purchase's link to
+  anything but a sourced material requirement of its own posts. It checks the complete result again and records the
+  change in `integrated.corrections`. The original answer stays bound to its receipt.
+- A requirement that the plan puts on a post and also sets aside stays on the post alone. A percentage field that names
+  no section and no post is taken off a post whose unit is not a percentage. The result mentions neither change.
 - A requirement can hold for several posts. When it is work or material, a note under Frågor och risker names the
   posts and says that it may be counted twice. A purchase that lost a link gets a note there too.
 - `integrated.tally_plan` traces observations by their one-based position in the planner input. Routing a

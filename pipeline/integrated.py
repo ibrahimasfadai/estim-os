@@ -174,43 +174,6 @@ def links(values: list, allowed: set) -> None:
     require(len(values) == len(set(values)) and set(values) <= allowed, "repeated or unknown link")
 
 
-def local_correction(task: str, answer: dict, rows: list) -> dict | None:
-    """Identify a single conflict or a stray label. The full validator still decides whether the result is usable."""
-    if task == "frame":
-        assigned = [k for post in answer["outline"] for k in post["krav"]]
-        aside = [row["id"] for row in answer["aside"]]
-        conflicts = set(assigned).intersection(aside)
-        if len(conflicts) != 1 or len(set(aside)) != len(aside):
-            return None
-        key, = conflicts
-        priced = {r["id"]: r for r in rows if r["cat"] in PRICED}
-        if (key in priced and priced[key]["refs"] and priced.keys() <= set(assigned).union(aside)
-                and all(a["why"].strip() for a in answer["aside"])
-                and all(p["krav"] != [key] and p["krav"].count(key) < 2 for p in answer["outline"])):
-            return {"conflict": key}
-    elif task == "posts":
-        candidates = [p for p in answer["posts"] if p["unit"] != "%" and "pctOf" in p]
-        if len(candidates) == 1:
-            p = candidates[0]
-            if (set(p["pctOf"]) == {"label"} and "%" not in p["unit"] and p["lvl"] in ("B", "R", "A")
-                    and not p.get("outside") and (p["q"] or 0) > 0 and p["t"] > 0 and (p["refs"] or p.get("qtyRefs"))):
-                return {"unused_pct": p["nr"]}
-    return None
-
-
-def apply_correction(answer: dict, correction: dict) -> None:
-    """Edit a resolved copy only. Neither side of a disputed disposition has precedence."""
-    if key := correction.get("conflict"):
-        for post in answer["outline"]:
-            if key in post["krav"]:
-                post["krav"].remove(key)
-        answer["aside"] = [row for row in answer["aside"] if row["id"] != key]
-    else:
-        for post in answer["posts"]:
-            if post["nr"] == correction["unused_pct"]:
-                del post["pctOf"]
-
-
 def align_sections(frame: dict) -> dict:
     """Name each section as its posts are numbered where only leading zeros differ, as 01 beside 1.1."""
     names = {o["sec"]: number for o in frame["outline"]
@@ -231,12 +194,6 @@ def drop_links(answer: dict, frame: dict, material_ids: set[str]) -> dict:
             item["materialIds"] = [k for k in item["materialIds"] if k in allowed]
             dropped[item["id"]] = wrong
     return dropped
-
-
-def _correct(task: str, answer: dict, rows: list, **repaired: dict) -> dict | None:
-    if change := local_correction(task, answer, rows):
-        apply_correction(answer, change)
-    return {k: v for k, v in (repaired | (change or {})).items() if v} or None
 
 
 def check_group(answer: dict, batch: Batch) -> None:
@@ -281,7 +238,9 @@ def check_frame(frame: dict, rows: list, every: frozenset[Page]) -> None:
     for o in outline:
         links(o["krav"], known)
     assigned = {key for o in outline for key in o["krav"]}
-    links(aside, known - assigned)
+    links(aside, known)
+    # Priced on its post. Left here it would count as set aside when the post's section is missing.
+    frame["aside"] = [row for row in frame["aside"] if row["id"] not in assigned]
     require(all(item["why"].strip() for item in frame["aside"]), "missing disposition")
     require(assigned or not any(row["cat"] in PRICED and row["id"] not in aside for row in rows),
             "outline omitted all priced requirements")
@@ -330,9 +289,11 @@ def check_section(answer: dict, frame: dict, key: str, *, material_ids: set[str]
         require(post["sec"] == key and post["name"] == item["name"], "mismatched post")
         q = post["q"]
         require(post["t"] >= 0 and (q is None or q >= 0) and post["unit"].strip(), "invalid quantity or time")
+        base = post.get("pctOf") or {}
+        secs, named_posts = base.get("secs", []), base.get("posts", [])
+        if "%" not in post["unit"] and not secs and not named_posts:
+            post.pop("pctOf", None)     # it names nothing the post could be a percentage of
         if post["unit"] == "%":
-            base = post.get("pctOf") or {}
-            secs, named_posts = base.get("secs", []), base.get("posts", [])
             require(secs or named_posts, "missing percentage base")
             links(secs, set(order) if prior & expected.keys() else set(order) - {key})
             links(named_posts, prior)
@@ -587,8 +548,8 @@ där inköpet ingår. Citera rätt celler ur originalet. Kontrollera antal och l
                             instruction, shown, [part("RAM", ram, ops.workbooks)], takes,
                             lambda a: check_section(a, frame, k, material_ids=material_ids),
                             section=name, reused=citations(ram),
-                            correct=lambda a: _correct("posts", a, [],
-                                                       links=drop_links(a, frame, material_ids or set())))
+                            correct=lambda a: {"links": gone} if (gone := drop_links(a, frame, material_ids or set()))
+                            else None)
 
     if ops.reader.only == "review":
         review()
@@ -719,7 +680,7 @@ För summerade mängder, namnge posten med arbetsmoment, vara och utförande i d
     return ops.generate(5_000_000, "frame", "frame", rules + head, instruction, shown, given,
                         (*ops.lists, *sorted(ops.decisions)), lambda a: check_frame(a, rows, every), reused=reused,
                         selections=selections,
-                        correct=lambda a: _correct("frame", a, rows, sections=align_sections(a)))
+                        correct=lambda a: {"sections": names} if (names := align_sections(a)) else None)
 
 
 def run_groups(ops: Operations, settings: dict, pool: ThreadPoolExecutor,

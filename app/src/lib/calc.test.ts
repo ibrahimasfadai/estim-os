@@ -10,7 +10,7 @@ const post = (o: Partial<Post> & Pick<Post, 'nr' | 'sec'>): Post => ({ name: o.n
 
 function bundle(posts: Post[], extra: Partial<ProjectBundle> = {}): ProjectBundle {
   return {
-    meta: { id: 'kolven', name: 'T', client: 'K', kind: 'x', deadline: '2026-12-21', contract: '', role: '', status: '', kpi: { label: 'lägenheter', count: 82 }, addedAt: '2026-12-07T09:00:00' },
+    meta: { id: 'x', name: 'T', client: 'K', kind: 'x', deadline: '2026-12-21', contract: '', role: '', status: '', kpi: { label: 'lägenheter', count: 82 }, addedAt: '2026-12-07T09:00:00' },
     files: [], docs: [],
     sections: [...new Set(posts.map((p) => p.sec))].map((k) => ({ k, name: k === '1' ? 'Projektering och handlingar' : 'Moment ' + k })),
     posts,
@@ -133,27 +133,6 @@ describe('computeCalc', () => {
     const timeOnly = computeCalc(b, st({ overrides: { '1': { t: 3 } } })).posts['1']
     expect(timeOnly.lvl).toBe('SM')
     expect(timeOnly.inTotal).toBe(false)
-  })
-
-  test('qFrom takes the quantity from symbol boxes; override still wins', () => {
-    const b = bundle([post({ nr: '6.1', sec: '6', q: 800, t: 0.55, lvl: 'R', qFrom: { doc: 'e1', codes: ['L1i'] } }), post({ nr: '6.3', sec: '6', q: 1, t: 0.2, lvl: 'R', qFrom: { doc: 'e1', codes: ['L3k', 'L4k'] } })])
-    const sym = { e1: { L1i: 825, L3k: 290, L4k: 8 } }
-    const c = computeCalc(b, st(), sym)
-    expect(c.posts['6.1'].q).toBe(825)
-    expect(c.posts['6.1'].qSrc).toBe('qFrom')
-    expect(c.posts['6.3'].q).toBe(298)
-    // without sym data the bundle quantity is used
-    expect(computeCalc(b, st()).posts['6.1'].q).toBe(800)
-    const o = computeCalc(b, st({ overrides: { '6.1': { q: 820 } } }), sym)
-    expect(o.posts['6.1'].q).toBe(820)
-    expect(o.posts['6.1'].qSrc).toBe('override')
-  })
-
-  test('accepted Förslag becomes Satt av dig', () => {
-    const b = bundle([post({ nr: '9.2', sec: '9', q: 8, t: 4, lvl: 'SP', qFrom: { doc: 'e8', codes: ['VPS'] } })])
-    expect(computeCalc(b, st()).posts['9.2'].lvl).toBe('SP')
-    expect(computeCalc(b, st({ accepted: { '9.2': '2026-12-07T10:00:00Z' } })).posts['9.2'].lvl).toBe('I')
-    expect(computeCalc(b, st({ accepted: { 'e8:VPS': '2026-12-07T10:00:00Z' } })).posts['9.2'].lvl).toBe('I')
   })
 
   test('outside and EXT posts never count in the total', () => {

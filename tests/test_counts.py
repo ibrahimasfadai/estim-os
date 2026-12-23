@@ -5,6 +5,7 @@ post where code counts another number is a conflict that names both counts.
 A count taken from a drawing that the tender calls a guide is a guide count, and so are the posts that rest on it.
 Driven through build() on an invented tender: D1 is a description that says the drawings are a guide, D2 page 1 a
 drawing with the labels LB three times and SK once, and D2 page 2 a duplicate of page 1."""
+import json
 import sys
 from pathlib import Path
 

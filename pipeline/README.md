@@ -303,11 +303,10 @@ requires an answer there.
 An Excel checkbox without a linked cell can appear as an internal question for the estimator. Its label must
 match one complete, fixed cell and identify the control uniquely. The reader rejects fragments of wrapped
 labels, even when a line starts with a cell address. Intake records complete cell addresses locally in
-`whole_cells`. To verify a checkbox in an older reading without that index, replay needs the original
-workbook and checks its hash and printed lines. Ordinary addressed fields still replay without the workbook.
-The reader also compares the form with its worksheet layout. It brings overlooked unlinked checkboxes
-and hidden input candidates to the estimator's attention as internal questions. A source must identify a
-whole fixed label unambiguously. These checks do not select an option or add an answer cell.
+`whole_cells`, and a reading without them is refused. The reader also compares the form with its worksheet
+layout. It brings overlooked unlinked checkboxes and hidden input candidates to the estimator's attention as
+internal questions. A source must identify a whole fixed label unambiguously. These checks do not select an
+option or add an answer cell.
 
 ### The records of a reading
 

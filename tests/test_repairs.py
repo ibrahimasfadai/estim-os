@@ -128,18 +128,20 @@ def percentage(nr, base, **more):
             "basis": "Praxis", "refs": [], "pctOf": {**base, "label": "Hus"}, **more}
 
 
-@pytest.mark.parametrize("basis", ["S1", "Beskrivningen"])
-def test_a_section_refused_twice_stands_outside_the_total_and_the_rest_is_delivered(tmp_path, basis):
+@pytest.mark.parametrize("tries", [0, 1, 2])
+def test_a_section_refused_twice_stands_outside_the_total_and_the_rest_is_delivered(tmp_path, tries):
     """The plan gives posts 1.1 and 2.1 one shared quantity, S1. Only a post 2.1 that rests on something else is a
-    conflict to settle. A percentage of the missing section 1 or of such a percentage stands outside the total too, and
-    so does an option, which gives no hours to post 2.5. Of the posts the plan gives K1, only 2.5 takes it. K3 is on
-    post 1.1 and set aside too, so it is open."""
+    conflict to settle. It has one source, so an answer that calls it a contradiction is refused, and the estimate is
+    the same without an answer. A percentage of the missing section 1 or of such a percentage stands outside the total
+    too, and so does an option, which gives no hours to post 2.5. Of the posts the plan gives K1, only 2.5 takes it. K3
+    is on post 1.1 and set aside too, so it is open."""
     rates = {"2.2": {"secs": ["1"]}, "2.3": {"posts": ["2.2"]}, "2.4": {"secs": ["1"]}, "2.5": {"posts": ["2.4"]}}
 
     def answer(step, body):
         if step == "reconcile":
             issue, = json.loads(body["contents"][0]["parts"][2]["text"].partition("\n")[2])
-            flag = {"id": issue["id"], "kind": "notering", "title": "Mängd", "desc": "Kontrollera mängden."}
+            flag = {"id": issue["id"], "kind": "motstrid" if tries == 2 else "notering", "title": "Mängd",
+                    "desc": "Kontrollera mängden."}
             return {"flags": [flag | {k: issue[k] for k in ("posts", "refs")}], "checklist": [], "products": [],
                     "tallies": []}
         a = reply(step, body)
@@ -159,13 +161,15 @@ def test_a_section_refused_twice_stands_outside_the_total_and_the_rest_is_delive
         if step == "review":
             a["checklist"][0]["posts"] = ["1.1"]
         if step == "posts-2":
-            a["posts"][0]["basis"] = basis
+            a["posts"][0]["basis"] = "Beskrivningen" if tries else "S1"
             a["posts"] += [percentage(nr, base, krav=["K1"], outside=nr == "2.4") for nr, base in rates.items()]
         return a
 
     got = whole(tmp_path, answer)
     b = got.bundle
-    assert got.asked.count("posts-1") == 2 and ("reconcile" in got.asked) == (basis != "S1") and rebuilt(got.folder)
+    assert got.asked.count("posts-1") == 2 and got.asked.count("reconcile") == tries and rebuilt(got.folder)
+    assert ("closing-1" in {f["id"] for f in b["flags"]}) == (tries == 1) and all(f["internal"] for f in b["flags"])
+    assert list(load(got.folder / "report.json")["integrated"]["missing"]) == ["posts-1", "reconcile"][:max(tries, 1)]
     assert [p["nr"] for p in b["posts"] if not p["unit"]] == ["1.1", "2.2", "2.3", "2.4"]
     assert [k["posts"] for k in b["krav"]] == [["2.5"], ["2.1"], []] and b["checklist"][0]["state"] == "saknas"
     assert b["krav"][2]["status"] == "fraga"

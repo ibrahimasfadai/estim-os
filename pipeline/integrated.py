@@ -604,7 +604,7 @@ def reconcile(ops: Operations, draft: dict, issues: list) -> None:
                           [part("KALKYL", context, ops.workbooks), conflicts], steps, verify,
                           reused=citations([context, issues]))
     for key in keys:
-        draft[key].extend(result[key])
+        draft[key].extend(result.get(key, ()))
 
 
 def list_results(ops: Operations, settings: dict, pool: ThreadPoolExecutor, parts: list[Batch]):

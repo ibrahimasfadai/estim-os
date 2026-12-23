@@ -483,9 +483,9 @@ def finalize(draft: dict, advice: dict, issues: list, extracted: list | None = N
     posts = {p["nr"]: p for p in draft["posts"]}
     flags = {f["id"]: f for f in draft["flags"]}
     for issue in issues:
-        flag = flags[issue["id"]]
-        flag["internal"] = True
-        flag["title"] = f"{issue['reason']} – {flag['title']}"
+        if flag := flags.get(issue["id"]):
+            flag["internal"] = True
+            flag["title"] = f"{issue['reason']} – {flag['title']}"
 
     def review(key, title, desc, numbers, refs, *, internal=True):
         while key in flags:

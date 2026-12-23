@@ -162,8 +162,8 @@ with its own identity and database login. It can check demand and inspect or sta
 The database returns one boolean. Only the consumer may claim, retry or finish a job.
 
 A submission during shutdown stays in PostgreSQL for the next check. Allow for the polling interval and
-cold starts before the first source appears. Confirm queue age, VM uptime and first-source time in
-development. If the machine stays up with no work, inspect bootstrap failures and SQL connectivity.
+cold starts before the first pages are read. Confirm queue age and VM uptime in development.
+If the machine stays up with no work, inspect bootstrap failures and SQL connectivity.
 Persistent failures can consume the full monthly VM cost.
 
 A [Cloud Monitoring warning](infra/wake.tf) opens an incident when the reader has run continuously

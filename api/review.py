@@ -233,7 +233,7 @@ def named(b: dict, reading: dict, checkpoint: list | None) -> dict:
     The reading calls the documents D1, D2 ... A code that stands as a word is put as its document's name. A text keeps
     every code when it holds one the tender prints and that is not plainly the row's own source: a code of a document
     the row cites, and not the tender's by the rule above. There the word may be the tender's, a door type "D4".
-    checkpoint is the documents of the reading's last checkpoint (pipeline/preview.py, _sources), which say whether the
+    checkpoint is the documents of the reading's last checkpoint (pipeline/preview.py, documents), which say whether the
     tender's page text prints a code as a word; with none, every code counts as printed.
 
     A post's prose may name a requirement or a shared row that lists the post by its id, as "enligt krav K468" or "(ref

@@ -1,4 +1,4 @@
-"""The reader's steps. Checked groups feed the preview while other groups are still reading."""
+"""The reader's steps. Each checked group tells how far the reading has come while other groups are still read."""
 import json
 from collections import Counter, deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
@@ -712,18 +712,14 @@ def run_groups(ops: Operations, pool: ThreadPoolExecutor) -> dict:
             layout = form_layout(ops, d, f"form-{index}")
             forms[d] = pool.submit(form, ops, d, index, takes, layout), layout
 
+    codes = preview.documents(reader.run) if reader.direct else []
     for i, result in list_results(ops, pool, parts):
         completed[i] = result
         if reader.direct:
-            read = Counter(names[d] for d, _ in parts[i - 1])
-            rows = [r for _, a in result for r in a["krav"] if r["refs"]]
-            snapshot = preview.publish(reader.run, rows, len(parts[i - 1]), len(every),
-                                       [t for _, a in result for t in a["tallies"]], (i, read))
-            if not snapshot:
-                raise Stop("record", "could not save checked sources")
-            cited = {(ref["d"], ref["p"]) for row in snapshot["rows"] + snapshot["tallies"] for ref in row["refs"]}
+            cited = {(d, p) for d, p, *_ in citations([a for _, a in result])}
             with reader.lock:     # PDFium must not draw while another thread cuts a PDF
                 pictures(reader.run / "b", reader.intake["files"], cited)
+            preview.publish(reader.run, i, Counter(names[d] for d, _ in parts[i - 1]), len(every), codes, cited)
             reader.direct.checkpoint()
         ready_forms()
 

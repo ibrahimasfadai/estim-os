@@ -2,9 +2,9 @@
 
 ## Where to look
 
-PostgreSQL measures verification wait from submission, reading wait from sealing, and replacement wait from lease expiry or return to the queue. A ticket or heartbeat alone never advances progress. First source measures time to the first saved checked citation with its page, in milliseconds from submission. Browser and network time are separate.
+PostgreSQL measures verification wait from submission, reading wait from sealing, and replacement wait from lease expiry or return to the queue. A ticket or heartbeat alone never advances progress. Browser and network time are separate.
 
-- After two minutes in queue, check assignment and worker capacity. For a live worker without progress, check the last saved file, page group or settled answer. If pages advance without a source, inspect evidence coverage. Keep incomplete totals blocked.
+- After two minutes in queue, check assignment and worker capacity. For a live worker without progress, check the last saved file, page group or settled answer. Keep incomplete totals blocked.
 - After lease loss check worker exit, storage and SQL. Leave reclaim to the existing scheduler. Each phase allows three tickets. Contact support after exhaustion or scratch failure. Another submission can incur fresh charges.
 - Check pause, day, month or cumulative budget on admission refusal. Only the existing explicit temporary delay can trigger an admission retry.
 - A missing reply or unknown bill blocks replay. The recovery owner must match the independent bill and saved answer before any resumption. Never infer a zero charge from silence.
@@ -30,7 +30,7 @@ Each reading has a private random trace ID from submission. Omit `job` to take o
 
 - The root starts at submission. Queue spans include the cold wait before the first verification ticket and later waits for reading or replacement. The database cannot separate startup time from other queue time. Open work runs to the snapshot time with unset status.
 - Verification and reading tickets are numbered separately. Each dispatch belongs to its original ticket, even on replay. Retry and continuation flags come from the managed step format. Admission waits without durable records cannot be reconstructed. A dispatch without a settlement time is a point unless still held. A late bill may extend beyond the stop.
-- `first_checked_source` measures submission to the first saved checked source. Publication and stop are points. A refusal or failure uses the recorded stop time and fixed codes only. No raw labels, identity, paths, prompts, answers, settings, exception messages or amounts enter the payload. Unknown stages become `call` and unknown models are omitted.
+- Publication and stop are points. A refusal or failure uses the recorded stop time and fixed codes only. No raw labels, identity, paths, prompts, answers, settings, exception messages or amounts enter the payload. Unknown stages become `call` and unknown models are omitted.
 
 Inspect `costs["total"]`, `costs["stages"]` and `costs["attempts"]` locally. These are separate groupings of the same PostgreSQL billing ledger. Each logical dispatch counts once. Known USD includes failed and late bills, which can overlap. Never add those subtotals to the total. `held` counts live reservations and `reserved_usd` is `None` if any hold lacks an amount. `unknown` counts unpriced steps outside a hold. `missing` flags unresolved replies even when the bill is known. Trace and cost queries are independent snapshots. Repeat both after settlement.
 

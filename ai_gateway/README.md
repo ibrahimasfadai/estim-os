@@ -43,6 +43,10 @@ and `deploy/managed/reader.md` says how it is deployed.
 A refusal is HTTP 429 with one word in the header `X-Estim-Admission`: `paused`, `day`, `month`, or `experiment` for the
 total. The reading stops and asks nothing more. A 429 from Google comes back without the header.
 
+When Google answers with another status than 200, the gateway writes one line to its log:
+`Vertex AI answered 429: reading <run ID>, model gemini-4-neon`. Google's own words stay out of it, as they can hold the
+tender's. To see why a reading stopped, search the gateway's log for the run ID.
+
 The day and the month are Stockholm's. Today's limit resets at midnight by itself. If a hold is written as midnight
 passes, the gateway gives it back and starts again with the new day's price and room.
 

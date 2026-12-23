@@ -674,7 +674,7 @@ class Gateway:
         except Exception:
             self.finish(name, hold, 0.0, snapshots)
             raise
-        reply, tokens, usd = self.invoke(url, payload, headers, req, p, worst)
+        reply, tokens, usd = self.invoke(url, payload, headers, req, p, worst, line["run"])
         status = reply[0]
         settled = self.settle(name, hold, line | tokens | {"status": status, "usd": usd}, snapshots)
         # Unknown usage keeps a worst-case budget hold, never report it as an actual charge.
@@ -685,8 +685,8 @@ class Gateway:
                       input_count, output)
         return reply
 
-    def invoke(self, url: str, payload: bytes, headers: dict, req: dict, p: dict,
-               worst: float) -> tuple[Reply, dict, float]:
+    def invoke(self, url: str, payload: bytes, headers: dict, req: dict, p: dict, worst: float,
+               run: str) -> tuple[Reply, dict, float]:
         """Only explicit free failures release a reservation without usage. Transport failures have no receipt."""
         try:
             status, kind, got = http("POST", url, payload, headers, 900)
@@ -695,6 +695,9 @@ class Gateway:
         reply = status, {"Content-Type": kind}, got
         gen = req.get("generationConfig", {})
         model = p["model"]
+        if status != 200:
+            # Google's own words can hold the tender's.
+            print(f"Vertex AI answered {status}: reading {run}, model {model}", file=sys.stderr, flush=True)
         if 400 <= status < 600:
             # Google bills retrievable Gemini 4 output over 32K on client or server timeout. An explicit
             # UNAVAILABLE (503), for example, is free. A lost connection above needn't have been a timeout.

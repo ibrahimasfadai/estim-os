@@ -74,7 +74,6 @@ def reading(run: Path) -> Iterator[None]:
         lock.truncate(0)
         lock.write(str(os.getpid()))
         lock.flush()
-        preview.clear(run)
         event(run, "run", "start")
         try:
             yield
@@ -84,7 +83,6 @@ def reading(run: Path) -> Iterator[None]:
         else:
             event(run, "run", "end", outcome="done")
         finally:
-            preview.clear(run)
             lock.truncate(0)
 
 

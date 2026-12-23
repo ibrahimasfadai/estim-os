@@ -37,14 +37,6 @@ def step(run: Path) -> str | None:
     return next((s for s in reversed(STEPS) if s in started), None)
 
 
-def attempt(run: Path) -> str:
-    """The invocation that reads the run, by when it took the lock, as preview.json names it."""
-    try:
-        return str((run / "lock").stat().st_mtime_ns)
-    except FileNotFoundError:
-        return "unstarted"
-
-
 def _number(n) -> bool:
     return type(n) in (float, int) and math.isfinite(n)
 
@@ -53,11 +45,11 @@ def _text(s) -> bool:
     return isinstance(s, str) and bool(s.strip())
 
 
-def _citation(ref: dict, docs: set[str], sheet: bool = False) -> bool:
-    """A quote with its lines. With sheet, also a whole page that things were counted on, which has neither."""
+def _citation(ref: dict, docs: set[str]) -> bool:
+    """A quote with its lines, or a whole page that things were counted on, which has neither."""
     return (set(ref) == {"d", "name", "p", "line", "endLine", "q", "ar", "ocr", "boxes"}
             and ref["d"] in docs and _text(ref["name"]) and type(ref["p"]) is int and ref["p"] > 0
-            and ((sheet and [ref["q"], ref["line"], ref["endLine"]] == ["", 0, 0])
+            and ([ref["q"], ref["line"], ref["endLine"]] == ["", 0, 0]
                  or (_text(ref["q"]) and all(type(ref[k]) is int and ref[k] > 0 for k in ("line", "endLine"))))
             and ref["line"] <= ref["endLine"] and isinstance(ref["ocr"], bool)
             and _number(ref["ar"]) and ref["ar"] > 0 and isinstance(ref["boxes"], list) and bool(ref["boxes"])
@@ -65,34 +57,21 @@ def _citation(ref: dict, docs: set[str], sheet: bool = False) -> bool:
 
 
 def _valid(data: dict) -> bool:
-    """An unreadable optional snapshot must never break progress or expose extra fields."""
-    fields = {"slug", "run_id", "attempt", "version", "processed", "total", "rows", "docs"}
-    tallies = data.get("tallies", [])  # Older snapshots held only requirements.
-    read = data.get("read", {})  # A managed group's pages by file name.
-    if not (fields <= data.keys() <= fields | {"tallies", "read"} and isinstance(tallies, list)
-            and isinstance(read, dict) and all(_text(k) and type(n) is int and n > 0 for k, n in read.items())
-            and _text(data["version"]) and type(data["processed"]) is int and type(data["total"]) is int
-            and 0 <= data["processed"] <= data["total"] and isinstance(data["docs"], list)
-            and isinstance(data["rows"], list)):
-        return False
-    ids = set()
-    for doc in data["docs"]:
-        if not (set(doc) == {"id", "name", "printed"} and _text(doc["id"]) and doc["id"].isalnum()
-                and _text(doc["name"]) and isinstance(doc["printed"], bool)):
-            return False
-        ids.add(doc["id"])
-
-    def cited(refs) -> bool:
-        return isinstance(refs, list) and bool(refs) and all(_citation(r, ids) for r in refs)
-
-    return (all(set(row) == {"text", "refs"} and _text(row["text"]) and cited(row["refs"]) for row in data["rows"])
-            and all(set(t) == {"what", "n", "how", "countSource", "refs"} and isinstance(t["countSource"], bool)
-                    and _text(t["what"]) and _text(t["how"])
-                    and (t["n"] is None or (_number(t["n"]) and t["n"] >= 0)) and cited(t["refs"]) for t in tallies))
+    """One group of pages, with nothing beside what the reader tells of it."""
+    return (data.keys() == {"group", "processed", "total", "read", "docs", "pages"}
+            and all(type(n) is int and n > 0
+                    for n in (data["group"], data["processed"], data["total"], *data["read"].values()))
+            and data["processed"] <= data["total"]
+            and all(map(_text, data["read"]))
+            and all(set(doc) == {"id", "name", "printed"} and _text(doc["id"]) and doc["id"].isalnum()
+                    and _text(doc["name"]) and isinstance(doc["printed"], bool) for doc in data["docs"])
+            and {d for d, _ in data["pages"]} <= {doc["id"] for doc in data["docs"]}
+            and all(type(p) is int for _, p in data["pages"]))
 
 
 def checkpoint(run: Path, saved: set[str]) -> tuple[list | None, dict | None, dict[str, bytes]]:
-    """Read only the private attempt folder. Never retain the reader's diagnostic text."""
+    """The file check until the first group of pages is done, then that group and the pages it cites that are not in
+    saved. Read only the private attempt folder. Never retain the reader's diagnostic text."""
     path = run / "preview.json"
     if linked_run(run) or path.is_symlink() or (run / "b/pages").is_symlink():
         raise ValueError("linked preview")
@@ -100,21 +79,15 @@ def checkpoint(run: Path, saved: set[str]) -> tuple[list | None, dict | None, di
         files = json.loads((run / "files.json").read_bytes())
         return [{k: v for k, v in f.items() if k != "why"} for f in files], None, {}
     data = json.loads(path.read_bytes())
-    group = data.pop("group", None)
-    if not (type(group) is int and group > 0 and data["slug"] == run.parent.name and data["run_id"] == run.name
-            and data["attempt"] == attempt(run) and _valid(data)):
+    if not _valid(data):
         raise ValueError("invalid preview")
     pages = {}
-    for row in data["rows"] + data.get("tallies", []):
-        for ref in row["refs"]:
-            name = f"{ref['d']}-{ref['p']}.webp"
-            if name in pages or name in saved:
-                continue
-            asset = run / "b/pages" / name
-            if asset.is_symlink() or not asset.is_file():
-                raise ValueError("missing page")
-            pages[name] = asset.read_bytes()
-    return None, data | {"group": group}, pages
+    for name in {f"{d}-{p}.webp" for d, p in data.pop("pages")} - saved:
+        asset = run / "b/pages" / name
+        if asset.is_symlink() or not asset.is_file():
+            raise ValueError("missing page")
+        pages[name] = asset.read_bytes()
+    return None, data, pages
 
 
 def final_sources(run: Path, bundle: dict, report: dict, saved: set[str]) -> tuple[dict, dict[str, bytes]]:
@@ -131,7 +104,7 @@ def final_sources(run: Path, bundle: dict, report: dict, saved: set[str]) -> tup
         data = json.loads(raw)
         docs = {d["id"] for d in bundle["docs"] if d["id"].isalnum()}
         if (data["bundle"] != hashlib.sha256((run / "bundle.json").read_bytes()).hexdigest()
-                or not all(_citation(r, docs, sheet=True) for r in data["refs"])):
+                or not all(_citation(r, docs) for r in data["refs"])):
             raise ValueError("invalid result sources")
         names = {f"{r['d']}-{r['p']}.webp" for r in data["refs"]}
         if names != data["pages"].keys():

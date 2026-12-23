@@ -24,6 +24,7 @@ from reader import built, parts_of, pdf, read_whole, source  # noqa: E402
 from ai_gateway.fake import ref, reply  # noqa: E402
 from pipeline.check import _norm, resolve_quote  # noqa: E402
 from pipeline.intake import MASK, intake  # noqa: E402
+from pipeline.preview import final_sources  # noqa: E402
 
 KR = '_-* #,##0\\ "kr"_-;\\-* #,##0\\ "kr"_-;_-* "-"??\\ "kr"_-;_-@_-'    # the accounting format a tender form uses
 WIDE = [f"Område {n}: belysning och kraft" for n in range(1, 9)]
@@ -240,5 +241,12 @@ def test_a_whole_reading_checks_a_quote_from_a_sheet_against_its_cells(tmp_path)
         return a
 
     folder = read_whole(tmp_path / "tender", tmp_path / "hus/one", files, answers(answer))
-    assert json.loads((folder / "bundle.json").read_text())["krav"][0]["refs"] == [true]
-    assert [d["ref"] for d in json.loads((folder / "report.json").read_text())["dropped"]] == [false]
+    bundle, report, sources = (json.loads((folder / f"{name}.json").read_text())
+                               for name in ("bundle", "report", "sources"))
+    assert bundle["krav"][0]["refs"] == [true]
+    assert [d["ref"] for d in report["dropped"]] == [false]
+    # The quote is boxed on its own cell, the ninth line. A result with a quote its page lacks is never delivered.
+    cell = json.loads((folder / "b/lines/D3.json").read_text())[0][8]
+    assert [s["boxes"] for s in sources["refs"] if s["q"] == true["q"]] == [[pytest.approx(cell[:4], abs=0.5)]]
+    with pytest.raises(ValueError, match="unlocated"):
+        final_sources(folder, bundle | {"krav": [{"refs": [false]}]})

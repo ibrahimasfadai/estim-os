@@ -221,6 +221,7 @@ class Calls:
     locks: dict[str, threading.Lock] = field(default_factory=dict)
     saved: set[str] = field(default_factory=set)
     held: set[str] = field(default_factory=set)    # pages of groups that an earlier release stored
+    asked: set[str] = field(default_factory=set)    # steps that had no stored answer
 
     refusal: str | None = None
 
@@ -260,8 +261,8 @@ class Calls:
             self.saved.update(pages)
         except psycopg.errors.CheckViolation:
             # An earlier release stored this group with its requirements and counts, and perhaps without a page that the
-            # result cites. The group stays as it is.
-            if not snapshot:
+            # result cites. The group stays as it is. Its answers are stored too, so nothing was asked for it now.
+            if not snapshot or f"list-{snapshot['group']}" in self.asked:
                 raise
             self.held.update(pages)
         if inventory is not None:
@@ -396,6 +397,7 @@ class Calls:
                     self.pause(int(delay))
                 raise reading.Refused(status if status != 200 else 409, "model step stopped")
 
+        self.asked.add(step.partition(":")[0])
         return send
 
 

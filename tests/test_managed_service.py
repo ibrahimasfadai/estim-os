@@ -1208,6 +1208,23 @@ def test_a_reading_begun_before_a_group_lost_its_requirements_and_counts_goes_on
     assert status(user, url + "/review")["posts"] and len(cloud.asked) == paid + 1
 
 
+def test_a_group_the_reader_asked_for_stops_the_reading_when_postgresql_refuses_it(submitted, owner, environment):
+    """Only a group an earlier release stored, whose answers are all stored too, may differ from the stored progress."""
+    company, _, user, url, _ = submitted
+    cloud, env = environment
+    authorize(owner, company)
+
+    def other(body):
+        if model_step(body) == "list-1":
+            owner.execute("UPDATE jobs SET preview = '{\"total\": 99}'")
+        return answer(body)
+
+    cloud.model = other
+    once(env)
+    once(env)
+    assert status(user, url)["failure"] == {"reason": "record"}
+
+
 def test_a_refused_answer_is_checked_again_for_free_and_each_click_buys_that_step_one_more(owner, site, google,
                                                                                              environment):
     """The second group of pages is refused three times, section 2 and the review twice each."""

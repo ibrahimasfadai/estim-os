@@ -6,8 +6,8 @@
     "src/projects/*/check.ts" // run by hand: it checks a compiled-in project's quotes and totals
   ],
   "playwright": {
-    "config": ["e2e-live/playwright.config.ts"],
-    "entry": ["e2e-live/*.{spec,setup}.ts"] // the config's login project runs login.setup.ts before the specs
+    "config": ["e2e/playwright.config.ts", "e2e-live/playwright.config.ts"],
+    "entry": ["e2e/*.spec.ts", "e2e-live/*.{spec,setup}.ts"] // in e2e-live, the config's login project runs login.setup.ts before the specs
   },
   "ignoreBinaries": ["pdftotext"], // poppler's, installed on the machine and not from npm
   "ignoreDependencies": ["@fontsource-variable/outfit"], // src/styles/global.css imports it, and knip reads no CSS

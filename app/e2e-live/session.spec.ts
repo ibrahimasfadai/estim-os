@@ -290,8 +290,8 @@ test('without a session, a project\'s address draws only the still mark before t
     if (location.pathname === '/logga-in') return
     new MutationObserver(() => {
       const root = document.getElementById('root')
-      if (root?.querySelector('img[src="/brand/estim-icon.svg?r=0#still"]')) sessionStorage.setItem('mark', 'drawn')
-      const drawn = root?.querySelectorAll('*:not(main, main > div, img[src="/brand/estim-icon.svg?r=0#still"])')
+      if (root?.querySelector('img[src="/brand/estim-icon.svg"]')) sessionStorage.setItem('mark', 'drawn')
+      const drawn = root?.querySelectorAll('*:not(main, main > div, img[src="/brand/estim-icon.svg"])')
       if (root?.textContent || drawn?.length) sessionStorage.setItem('drawn', root!.textContent || root!.innerHTML.slice(0, 200))
     }).observe(document, { childList: true, subtree: true })
   })

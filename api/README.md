@@ -168,7 +168,7 @@ every step.
 
 ### Review a completed reading
 
-Select **Öppna kalkylen**. **Moment** shows hours, linked purchases and cited pages. A saved quantity recalculates
+Select **Öppna kalkylen**. **Kalkyl** shows hours, linked purchases and cited pages. A saved quantity recalculates
 the post and percentage bases. A purchase follows a single linked post with matching unit and original quantity.
 The API requires whole pieces for `st` in any letter case. Only a post whose quantity the reading did not give
 holds approval and Excel back, until a quantity is saved for it. Requirements without a priced post and purchases
@@ -262,7 +262,7 @@ built before `b/labels.json` is the one answer it picks out of a stored file.
 `{q?, t?}` merges like `setOverride` in `app/src/state/store.ts`. A field set to `null` is removed, and an
 override with no field left is cleared. An `override` or a `note` on a post nr keeps a copy of that post (`nr`,
 `name`, `sec`, `lvl`, `q`, `unit`, `t`), so the log reads without the bundle. A `note` is the comment an estimator
-writes on a post in Moment, `null` when removed; the team reads them as the lines of kind `note` in `GET /api/changes`,
+writes on a post in Kalkyl, `null` when removed; the team reads them as the lines of kind `note` in `GET /api/changes`,
 each with `who`, `at` and that copy of the post. A `missing` change is the estimator
 saying the result misses something: `key` is a new id, `value` is `{text, d?, p?}`, the text and the document and
 page it was reported from. A `signoff` change is the estimator's answer on one row of the requirement list: `key` is

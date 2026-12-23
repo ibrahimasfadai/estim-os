@@ -1,5 +1,4 @@
 // Start: the greeting, the drop zone that hands a tender to Nytt projekt, and the way back to the latest project.
-import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { EstimIcon } from '../ui/Brand'
 import { useStore } from '../state/store'
@@ -13,11 +12,8 @@ import { nextStep } from '../lib/truth'
 import { useCanUpload } from '../app/me'
 import DropZone from './DropZone'
 
-let visits = 0
-
 export default function Home() {
   const nav = useNavigate()
-  const [play] = useState(() => ++visits)
   const reading = useReadings((s) => s.list[0])
   const upload = useReadings((s) => s.unsent[0])
   const canUpload = useCanUpload()
@@ -39,7 +35,7 @@ export default function Home() {
     <div style={{ padding: '12vh 24px 80px', width: '100%', display: 'flex', justifyContent: 'center' }}>
       <div style={{ width: '100%', maxWidth: 560, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
         <h1 style={{ margin: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, fontSize: 28, fontWeight: 500, letterSpacing: '-0.02em', color: 'var(--ink)' }}>
-          <EstimIcon size={30} play={play} />
+          <EstimIcon size={30} />
           <span>{greeting}</span>
         </h1>
         {canUpload && (

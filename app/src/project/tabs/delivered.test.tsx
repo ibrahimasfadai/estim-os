@@ -1,6 +1,6 @@
-// What a finished private reading shows on Översikt, Moment, Leveranskrav, Inköpslista, Mängdunderlag, Anbud, Frågor och
-// risker and Inställningar, and the links from Leveranskrav into Frågor och risker, from a stored bundle and the figures
-// the server calculated for it.
+// What a finished private reading shows on Översikt, Kalkyl, Leveranskrav, Inköp, Mängdunderlag and Frågor och risker,
+// and the links from Leveranskrav into Frågor och risker, from a stored bundle and the figures the server calculated for
+// it.
 // bun test injects describe/test/expect as globals; declared here so the app tsconfig (no bun types) stays clean.
 interface Expect { toEqual(x: unknown): void; toContain(x: unknown): void }
 declare const describe: (name: string, fn: () => void) => void
@@ -21,7 +21,6 @@ import { withCounts } from '../invented'
 import Anbud from './Anbud'
 import Fragor, { asksOf, frLists } from './Fragor'
 import Inkop from './Inkop'
-import Installningar from './Installningar'
 import Krav from './Krav'
 import Mangder from './Mangder'
 import Moment from './Moment'
@@ -67,26 +66,25 @@ const linked = (b: ProjectBundle): ProjectBundle =>
   ({ ...b, krav: b.krav.map((k) => (k.status === 'fraga' || k.status === 'kalkyl' ? { ...k, status: 'kalkyl', posts: k.posts?.length ? k.posts : ['1.1'] } : k)) })
 
 describe('a finished private reading', () => {
-  test('opens with the prototype tabs, and Frågor och risker in no navigation', () => {
+  test('opens with six tabs, and Frågor och risker in no navigation', () => {
     expect(projectTabs(true).map((t) => t.label)).toEqual([
-      'Översikt', 'Underlag', 'Leveranskrav', 'Moment', 'Inköpslista', 'Mängdunderlag', 'Anbud', 'Inställningar',
+      'Översikt', 'Underlag', 'Leveranskrav', 'Kalkyl', 'Inköp', 'Mängdunderlag',
     ])
     expect([tabOpen('fragor', true), tabOpen('fragor', false)]).toEqual([true, false])
   })
 
   test('the posts estim could not count stand at each total and over the files, and none reads as assumed or without a quantity', () => {
-    const All = () => <><HoursCard /><CrewCard /><GrundCard /><Installningar /><ExportDialog open onClose={() => {}} />
+    const All = () => <><HoursCard /><CrewCard /><GrundCard /><ExportDialog open onClose={() => {}} />
       {['s:1', 'p:1.1'].map((sel) => <ContextCard key={sel} sel={sel} shown={null} onPulse={() => {}} sectionRefs={[]} />)}</>
     const b = stored('brf-lonnen')
     const lost = (ps: Post[]) => ps.map((p) => ({ ...p, lvl: 'EXT' as const, q: null, unit: '', outside: undefined, pctOf: undefined }))
     useReadings.getInitialState().editable[b.meta.id] = true // the dialog opens for those who may edit
     const part = show(All, { ...b, posts: [...lost(b.posts.slice(0, 1)), ...b.posts.slice(1)] }, null)
-    expect(part.split('2 poster utanför kalkylen').length).toEqual(4)
+    expect(part.split('2 poster utanför kalkylen').length).toEqual(3)
     expect(part).toContain('Kalkyl i Excel')
     const none = show(All, { ...b, posts: lost(b.posts) }, null)
     expect(tag(none, 'ov-total')).toContain('–')
     expect(none).toContain('Visa leveranskrav')
-    expect(tag(none, 'in-total')).toContain('–')
     for (const gone of ['Ladda ner', 'utanför kalkylen', 'veckor', 'Saknar mängd', 'bekräftade', 'Antalet', 'Utanför timmar']) expect(none).not.toContain(gone)
   })
 
@@ -114,17 +112,11 @@ describe('a finished private reading', () => {
     expect(show(Mangder, alone, answer(alone, {}, 0))).not.toContain('Inga mängder')
   })
 
-  test('Anbud has no prices and none can be set, so it says so and offers nothing to press', () => {
+  test('Anbud of a run this browser keeps lists its questions, reservations and boxes to check', () => {
     const stock = stored('brf-lonnen')
     const b = { ...stock, flags: [...stock.flags, { id: 'checkbox-1', kind: 'notering' as const, internal: true, title: 'Kryssruta', desc: '', posts: [], refs: [] }] }
-    const html = show(Anbud, b, answer(b, {}, 0))
-    expect(html).toContain('Lägg på era priser innan anbudet kan skapas.')
-    expect(html).not.toContain('<button')
-    for (const gone of ['Frågor till beställaren', 'Förbehåll i anbudet', 'Kryssrutor att granska']) expect(html).not.toContain(gone)
-    // a run this browser keeps has its prices, so its offer is made here
     const kept = show(Anbud, b, null, 'all')
     for (const list of ['Frågor till beställaren', 'Förbehåll i anbudet', 'Kryssrutor att granska']) expect(kept).toContain(list)
-    expect(kept).not.toContain('Lägg på era priser')
   })
 
   test('a requirement leads to each question and risk its quote shares lines with, and each opens Frågor och risker on it', () => {
@@ -199,7 +191,7 @@ describe('a finished private reading', () => {
     expect(html.indexOf(out) < html.indexOf('1 post saknar mängd')).toEqual(true)
   })
 
-  test("Moment gives the hours outside the total as estimated, as Översikt does", () => {
+  test("Kalkyl gives the hours outside the total as estimated, as Översikt does", () => {
     const b = stored('brf-lonnen')
     const html = show(Moment, b, answer(b, { '1.2': 12, '1.3': 4 }, 25))
     expect(html.slice(html.indexOf('data-testid="mo-options"'))).toContain('>≈ 1,5 h<')
@@ -226,7 +218,7 @@ describe('a finished private reading', () => {
     expect(html).not.toContain('Beställaren numrerar platserna själv.')
   })
 
-  test('Inköpslista shows the name alone under Produkt', () => {
+  test('Inköp shows the name alone under Produkt', () => {
     const b = stored('brf-lonnen')
     const row = rowsOf(show(Inkop, b, answer(b, {}, 0)), 'inkop-P')
     expect(row['1']).toContain('Laddbox Volta Home 11 kW med fast kabel')
@@ -234,21 +226,12 @@ describe('a finished private reading', () => {
     expect(row['2']).not.toContain('>VH 2<')
   })
 
-  test('Inköpslista shows page links only under a known make', () => {
+  test('Inköp shows page links only under a known make', () => {
     const b = stored('brf-lonnen')
     const row = rowsOf(show(Inkop, b, answer(b, {}, 0)), 'inkop-P')
     expect(row['1']).toContain('Beskr. s. 1')
     expect(row['3']).toContain('Fabrikat anges inte')
     expect(row['3']).not.toContain('Beskr. s. 1')
     expect(row['4']).not.toContain('Ingen källa kopplad')
-  })
-
-  test('Inställningar shows the hours the server calculated, and no rate to save', () => {
-    const b = stored('brf-lonnen')
-    const rate = { ...b, posts: b.posts.map((p, i) => (i ? p : { ...p, unit: '%', pctOf: { secs: [p.sec], label: 'avsnittet' }, editableRate: true })) }
-    const html = show(Installningar, rate, answer(rate, {}, 612))
-    expect(html).toContain('Timmar totalt')
-    expect(html).toContain('612 h')
-    expect(html).not.toContain('Tillägg i kalkylen')
   })
 })

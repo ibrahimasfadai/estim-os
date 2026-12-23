@@ -64,8 +64,7 @@ function Section({ s, nr }: { s: AnbudSection; nr: number }) {
 }
 
 export default function Anbud() {
-  const { b, review } = useProject()
-  if (review) return <Unpriced />
+  const { b } = useProject()
   const lists = anbudLists(b)
   return (
     <div style={MAIN}>
@@ -75,18 +74,6 @@ export default function Anbud() {
         <AnList id="internal" title="Kryssrutor att granska" items={formQuestions(b.flags)} />
       </div>
       {b.anbud.sections.length > 0 && <Form />}
-    </div>
-  )
-}
-
-/** A private reading has no prices, so its offer cannot be made (reference design §14, prices off): the card alone,
- * without its button, since no price can be set on one. Its questions and notes are on Frågor och risker. */
-function Unpriced() {
-  return (
-    <div style={MAIN}>
-      <div className="card" data-testid="anbud-unpriced" style={{ padding: '22px 30px' }}>
-        <span style={{ fontSize: 15, fontWeight: 500, color: 'var(--ink)' }}>Lägg på era priser innan anbudet kan skapas.</span>
-      </div>
     </div>
   )
 }

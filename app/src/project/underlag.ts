@@ -11,10 +11,10 @@ export interface Opened { back?: Back; hit?: Ref }
 /** The page Underlag shows. */
 export interface FileAt { d: string; p: number }
 
-const TAB: Record<string, string> = { oversikt: 'Översikt', krav: 'Leveranskrav', moment: 'Moment', mangder: 'Mängdunderlag', anbud: 'Anbud', installningar: 'Inställningar' }
+const TAB: Record<string, string> = { oversikt: 'Översikt', krav: 'Leveranskrav', moment: 'Kalkyl', mangder: 'Mängdunderlag', anbud: 'Anbud' }
 
-/** The tab a link was followed from, and what was open on it when the reference design names it. Inköpslista has no
- * name there. */
+/** The tab a link was followed from, and what was open on it when the reference design names it. Inköp has no name
+ * there. */
 export function backLabel(b: Pick<ProjectBundle, 'posts' | 'krav'>, tab: string, sel: string | null): string {
   const name = TAB[tab]
   if (!name) return 'föregående vy'

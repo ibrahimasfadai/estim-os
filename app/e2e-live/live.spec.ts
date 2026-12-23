@@ -457,7 +457,7 @@ test('every hours total names the post it leaves out', async ({ page }) => {
   const hours = page.getByRole('region', { name: 'Timmar' })
   await expect(hours.getByTestId('ov-total')).toHaveText('30h')
   await expect(hours.getByTestId('ov-unknown')).toHaveText('1 post saknar mängd→')
-  await expect(hours.getByTestId('ov-outside')).toHaveText('+ 1 post utanför totalen, ≈ 1,5 h enligt schablon→')
+  await expect(hours.getByTestId('ov-outside')).toHaveText('+ 1 post utanför kalkylen, ≈ 1,5 h enligt schablon→')
   await expect(page.getByRole('region', { name: 'Inte i underlaget' })).toContainText('1 post saknar mängd')
   await expect(page.getByTestId('save-status')).not.toContainText('Sparat')
 })
@@ -661,7 +661,7 @@ test.describe('Inköpslista', () => {
     // a count the reading marks unknown (SM) reads as missing, also when it carries a number
     await expect(page.getByTestId('inkop-P4').getByText('Mängd saknas', { exact: true })).toBeVisible()
     await expect(page.getByTestId('inkop-P4').getByTestId('inkop-q')).toHaveText('–')
-    await expect(page.getByTestId('inkop-P5')).toContainText('Option, utanför totalen')
+    await expect(page.getByTestId('inkop-P5')).toContainText('Option, utanför kalkylen')
     await expect(page.getByTestId('inkop-P1')).not.toContainText('Option')
   })
 

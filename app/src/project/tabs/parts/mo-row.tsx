@@ -29,7 +29,7 @@ export function formulaText(p: Post, c: PostCalc): string {
   if (p.pctOf) return `${fmtRate(c.t)} % av ${fmtH1(c.q ?? 0)} h = ${fmtH1(c.hRaw)} h`
   if (c.q == null || unknownQty(c)) return 'Mängd saknas i underlaget'
   const approx = c.lvl === 'SM' ? '≈ ' : ''
-  const tail = c.lvl === 'SM' ? ', utanför totalen' : ''
+  const tail = c.lvl === 'SM' ? ', utanför kalkylen' : ''
   if (p.unit === 'h' && c.t === 1) return `${approx}${fmtH1(c.q)} h${tail}`
   const pre = c.qSrc === 'formula' && p.formula?.label ? `${p.formula.label} = ` : ''
   return `${approx}${pre}${qUnit(c.q, p.unit)} × ${fmtT(c.t)} h = ${fmtH1(c.hRaw)} h${tail}`

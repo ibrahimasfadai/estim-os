@@ -91,7 +91,7 @@ def gateway(local: bool):
     env["MANAGED_LIMIT_USD"] = os.getenv("MANAGED_LIMIT_USD", "0")
     if local:
         host = loopback("LOCAL_CLOUD")
-        env.update(VERTEX_HOST=host, STORAGE_HOST=host, FIRESTORE_HOST=host, GITHUB_API=host,
+        env.update(VERTEX_HOST=host, STORAGE_HOST=host, FIRESTORE_HOST=host,
                    TOKEN_URL=host + "/computeMetadata/token")
     return serve.Gateway(env, staged_media=True)
 

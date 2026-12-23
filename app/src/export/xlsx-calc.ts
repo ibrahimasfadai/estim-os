@@ -31,7 +31,7 @@ export async function buildCalcXlsx(m: AnbudDocModel): Promise<Blob> {
   const k = wb.addWorksheet('Kalkyl', { views: [{ state: 'frozen', ySplit: 4 }] })
   k.columns = [
     { key: 'nr', width: 7 }, { key: 'name', width: 52 }, { key: 'q', width: 10 }, { key: 'unit', width: 8 },
-    { key: 't', width: 10 }, { key: 'h', width: 12 }, { key: 'status', width: 22 }, { key: 'src', width: 34 }, { key: 'norm', width: 52 },
+    { key: 't', width: 10 }, { key: 'h', width: 12 }, { key: 'status', width: 23 }, { key: 'src', width: 34 }, { key: 'norm', width: 52 },
   ]
   titleRows(k, `Kalkyl – ${m.project.name}`, `${m.project.client} · ${m.project.contract} · ${m.totalHoursText} · ${m.date}`)
   styleHeader(k.addRow(['Nr', 'Post', 'Mängd', 'Enhet', 'Tid/enh', 'Timmar', 'Status', 'Källa', 'Norm']))
@@ -62,7 +62,7 @@ export async function buildCalcXlsx(m: AnbudDocModel): Promise<Blob> {
   const opts = m.calcRows.filter((r) => r.outside)
   if (opts.length) {
     k.addRow([])
-    k.addRow(['', 'Utanför totalen']).font = { bold: true, color: { argb: INK } }
+    k.addRow(['', 'Utanför kalkylen']).font = { bold: true, color: { argb: INK } }
     for (const r of opts) {
       const row = k.addRow([r.nr, r.name, r.q, r.unit, r.t, r.h, r.status, r.src, r.norm])
       row.getCell(5).numFmt = TIME

@@ -178,7 +178,7 @@ export default function Moment() {
 
         {optVisible.length > 0 && (
           <div>
-            <SecHead k={OUT} name="Utanför totalen" testId="mo-options" open={outOpen} on={false} onClick={toggleOut} ps={options}
+            <SecHead k={OUT} name="Utanför kalkylen" testId="mo-options" open={outOpen} on={false} onClick={toggleOut} ps={options}
               meta={`Räknas inte in i totalen · ${filtering ? `${optVisible.length} av ` : ''}${plural(options.length, 'post', 'poster')}`} hours={`≈ ${fmtH1(optH)} h`} />
             {outOpen && optVisible.map((p) => <PostRow key={p.nr} p={p} selected={selNr === p.nr} />)}
           </div>

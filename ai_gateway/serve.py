@@ -8,7 +8,7 @@ with BUSY and Retry-After.
 
 The counts live in Firestore. A request holds room only on counts it has just read, in a commit that Firestore refuses
 when another commit changed them since, so two requests side by side cannot both pass a limit, and a request told to
-wait or refused writes nothing. A hold as old as the longest a request can take has no request left: the next request
+wait or refused changes no count. A hold as old as the longest a request can take has no request left: the next request
 counts it as spent at its worst case. The AI gateway keeps counts and one line per request, never a request body or an
 answer.
 
@@ -31,7 +31,7 @@ from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
 HERE = Path(__file__).resolve().parent
-ZONE = ZoneInfo("Europe/Stockholm")     # the day and the month the limits count are the owner's
+ZONE = ZoneInfo("Europe/Stockholm")     # where the day and the month of the limits begin
 MAX_OUT = 131072                        # the most answer tokens a request may name: the reader's (pipeline/read.py)
 CONTEXT = 1_048_576                     # full input window, including schema and media, for all writing models here
 SEGMENT = {"gemini-4-carbon": 32768, "gemini-4-neon": 65536, "gemini-4-hydrogen": 65536}  # non-streaming

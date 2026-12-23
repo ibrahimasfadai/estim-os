@@ -100,6 +100,8 @@ def shown(rows, posts):
                  id="a frame quotes and names the lamp that another post buys"),
     pytest.param([post("4.1", "Belysning", 40)], [row("X-1", 40, "4.1", quote="A1p", also="lika A2p")],
                  [{"A1p": 40, "A2p": 1}], {"4.1": (41, 40)}, id="a second quote names one more lamp than the row buys"),
+    pytest.param([post("4.1", "Belysning (ej A2p)", 40)], [row("X-1", 40, "4.1", quote="A1p, ersätter A2p")],
+                 [{"A1p": 40, "A2p": 41}], {"4.1": (41, 40)}, id="the quote and the post name a lamp that is left out"),
     pytest.param([post("3.1", "Central C7/C8", 1)], [row("X-1", 1, "3.1")], [{"C7": 1}], {},
                  id="one of two boards is not printed"),
     pytest.param([post("4.1", "Armatur 600x600", 2), post("4.2", "Skena S4", 2, unit="m")],

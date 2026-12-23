@@ -108,7 +108,7 @@ class Connection:
             raise Refused(code, "budget unavailable")
         return code, headers, body
 
-    def ask(self, route: str, model: str, body: bytes, headers: dict, *, scope: PaidCall) -> serve.Reply:
+    def ask(self, route: str, model: str, body: bytes, *, scope: PaidCall) -> serve.Reply:
         if scope.attempt is not self.attempt:
             raise Refused(403, "wrong attempt")
         if len(body) > serve.ASKED:
@@ -159,12 +159,13 @@ class Connection:
 
 
 @dataclass
-class Dispatch(serve.Staged):
+class Dispatch:
     db: psycopg.Connection
     token: UUID
     digest: bytes
     bucket: serve.Bucket
     objects: list[staging.Object] = field(default_factory=list)
+    files: tuple[tuple[str, str], ...] = ()
     reserved: bool = False
 
     def authorize(self, reserve: bool, model=None, hold=None):

@@ -193,10 +193,9 @@ def environment(services, owner, bucket, tmp_path):
         local = f"http://127.0.0.1:{server.server_port}"
         env = dict(PATH=os.defpath, TMPDIR=str(tmp_path), ESTIM_SERVICES="loopback", PORT="0",
                    GOOGLE_CLOUD_PROJECT=PROJECT, LOCAL_CLOUD=local)
-        gate = dict(env, ESTIM_PROVIDER="standin", AI_GATEWAY_TOKEN="models", PAGE_KEY="unused",
-                    K_SERVICE="ai-gateway-dev", FIRESTORE_DATABASE="ai-gateway-dev", FILES_BUCKET=f"{PROJECT}-staging",
-                    VERTEX_LOCATION="eu", DAY_LIMIT_USD="12", MONTH_LIMIT_USD="12", DAY_STEP_USD="0",
-                    MANAGED_LIMIT_USD="12", DATABASE_URL=services["gateway"])
+        gate = dict(env, ESTIM_PROVIDER="standin", AI_GATEWAY_TOKEN="models", K_SERVICE="ai-gateway-dev",
+                    FIRESTORE_DATABASE="ai-gateway-dev", FILES_BUCKET=f"{PROJECT}-staging", VERTEX_LOCATION="eu",
+                    DAY_LIMIT_USD="12", MONTH_LIMIT_USD="12", MANAGED_LIMIT_USD="12", DATABASE_URL=services["gateway"])
         broker = dict(env, PARTS_TOKEN="storage", LOCAL_STORAGE=local, DATABASE_URL=services["parts"])
         with process("gateway", gate) as g, process("parts", broker) as b:
             worker = dict(env, PARTS_TOKEN="storage", PARTS_URL=ready(b), AI_GATEWAY_TOKEN="models",
@@ -238,7 +237,6 @@ def test_delivery(submitted, owner, environment, site, google, cluster, tmp_path
     current = snapshot(user, url)
     assert current["state"] == "completed", (current, len(cloud.asked))
     assert checked == ["reading", "reading"] and current["steps"] == len(cloud.asked) == 8
-    assert not cloud.objects
     assert {env["AI_GATEWAY_URL"], env["PARTS_URL"]} == set(cloud.identities)
     expected = [(len(doc), hashlib.sha256(doc).hexdigest()) for doc in docs]
     assert [(size, sha) for _, size, sha in cloud.seen[0]] == expected

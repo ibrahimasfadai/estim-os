@@ -87,14 +87,13 @@ def gateway(local: bool):
     if (name not in ("ai-gateway", "ai-gateway-dev") or name != required("FIRESTORE_DATABASE")
             or required("FILES_BUCKET") != f"{project}-staging" or required("VERTEX_LOCATION") != "eu"):
         raise SystemExit("invalid private gateway configuration")
-    env = {k: os.environ[k] for k in (*serve.NEEDS, "K_SERVICE", "FIRESTORE_DATABASE", "VERTEX_LOCATION")
-           if k in os.environ}
+    env = {k: os.environ[k] for k in serve.NEEDS if k in os.environ}
     env["MANAGED_LIMIT_USD"] = os.getenv("MANAGED_LIMIT_USD", "0")
     if local:
         host = loopback("LOCAL_CLOUD")
         env.update(VERTEX_HOST=host, STORAGE_HOST=host, FIRESTORE_HOST=host,
                    TOKEN_URL=host + "/computeMetadata/token")
-    return serve.Gateway(env, staged_media=True)
+    return serve.Gateway(env)
 
 
 class Originals(Objects):

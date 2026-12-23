@@ -17,10 +17,9 @@ NOW = datetime(2026, 12, 18, 12, tzinfo=UTC)
 YEAR_END = datetime(2026, 12, 31, 22, 59, 59, tzinfo=UTC)    # a second before midnight in Stockholm
 FLASH, HYDROGEN, NEON, CARBON = "gemini-3.8-flash", "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"
 DECIDE, EMBED = "gemini-decision-2", "gemini-embedding-2"
-DAY, MONTH, TOTAL = "days/2026-12-18", "months/2026-12", f"experiments/{serve.MANAGED}"
+DAY, MONTH, TOTAL = "days/2026-12-18", "months/2026-12", serve.TOTAL
 LIMIT = {"day": 45, "month": 450, "experiment": 100}    # by the word a refusal gives
 ENV = {"GOOGLE_CLOUD_PROJECT": "p", "FILES_BUCKET": "p-staging", "FIRESTORE_DATABASE": "ai-gateway-dev",
-       "K_SERVICE": "ai-gateway-dev", "AI_GATEWAY_TOKEN": "a", "PAGE_KEY": "b", "DAY_STEP_USD": "20",
        "DAY_LIMIT_USD": "45", "MONTH_LIMIT_USD": "450", "MANAGED_LIMIT_USD": "100"}
 SCHEMA = {"type": "OBJECT", "properties": {"rows": {"type": "ARRAY", "items": {
     "type": "OBJECT", "properties": {"text": {"type": "STRING"}, "page": {"type": "INTEGER", "minimum": 1}},
@@ -46,7 +45,7 @@ class Clock:
         return self.at
 
 
-class Step(serve.Staged):
+class Step:
     """The attempt's side of one paid step, as private.Dispatch is, without PostgreSQL."""
     def __init__(self, *files):
         self.files = files
@@ -67,7 +66,7 @@ def cloud(monkeypatch):
 
 
 def gateway(clock=None, **limits):
-    return serve.Gateway(ENV | limits, clock or Clock(), staged_media=True)
+    return serve.Gateway(ENV | limits, clock or Clock())
 
 
 def ask(g, model=FLASH, body=None, step=None):
@@ -573,7 +572,6 @@ def test_each_operation_reaches_google_in_europe_as_google_takes_it(cloud, monke
         return handle(method, url, body)
 
     monkeypatch.setattr(cloud, "handle", look)
-    cloud.objects["p-staging/managed-1"] = b"a drawing"
     parts = [TEXT, {"attachment": 0}]
     step = Step(("application/pdf", "gs://p-staging/managed-1"))
     body = most(65536, contents=[{"role": "user", "parts": parts}], continuationToken="t")
@@ -620,7 +618,8 @@ DEEP = reduce(lambda child, _: {"type": "ARRAY", "items": child}, range(16), {"t
         *(BODY | {"contents": turns} for turns in (TURN * 2, [TURN[0] | {"role": "model"}], [TURN[0] | {"x": 1}])),
         *(BODY | {"contents": [{"role": "user", "parts": [part]}]} for part in (
             {"fileData": {"mimeType": "application/pdf", "fileUri": "gs://another-bucket/x.pdf"}},
-            {"inline_data": {"mime_type": "application/pdf", "data": "JVBERi0="}}, TEXT | {"attachment": 0},
+            {"inline_data": {"mime_type": "application/pdf", "data": "JVBERi0="}},
+            {"inline_data": {"mime_type": "application/pdf", "sha256": "0" * 64}}, TEXT | {"attachment": 0},
             {"attachment": "0"}, {"attachment": True}, {"text": 1}, "x")),
         *(config(responseSchema=s) for s in (
             None, {}, {"type": "OBJECT"}, SCHEMA | {"required": ["x"]}, SCHEMA | {"required": ["rows", "rows"]},
@@ -662,14 +661,14 @@ def test_thinking_levels_and_question_ids_at_their_edges_are_taken(cloud):
 
 def test_the_gateway_does_not_start_without_its_settings_or_on_a_limit_that_is_no_amount(cloud):
     with pytest.raises(SystemExit) as stopped:
-        serve.Gateway({k: v for k, v in ENV.items() if k not in ("DAY_LIMIT_USD", "FILES_BUCKET")}, staged_media=True)
+        serve.Gateway({k: v for k, v in ENV.items() if k not in ("DAY_LIMIT_USD", "FILES_BUCKET")})
     assert str(stopped.value) == "the AI gateway needs DAY_LIMIT_USD, FILES_BUCKET"
     for name in ("DAY_LIMIT_USD", "MONTH_LIMIT_USD", "MANAGED_LIMIT_USD"):
         for amount in ("nan", "inf", "-1", "1000001"):
             with pytest.raises(ValueError, match="invalid managed limits"):
                 gateway(**{name: amount})
     unset = {k: v for k, v in ENV.items() if k != "MANAGED_LIMIT_USD"}
-    assert ask(serve.Gateway(unset, Clock(), staged_media=True)) == "experiment"
+    assert ask(serve.Gateway(unset, Clock())) == "experiment"
 
 
 def test_an_access_token_is_not_used_once_it_has_expired(cloud, monkeypatch):

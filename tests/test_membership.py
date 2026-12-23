@@ -247,6 +247,22 @@ def test_only_the_tender_owner_can_assign_a_current_member_and_revoke_them(site,
     assert admin("GET", path)[0] == 401
 
 
+def test_an_invitation_lets_in_only_the_person_it_is_for_once_and_within_a_day(site, owner, google):
+    port, company = site[0], firm(owner)
+    _, admin = member(owner, google, port, company, "admin", "admin")
+    people = [account(google, name)[1] for name in ("new", "other")]
+    new, other = [{**who, "invitation": json.loads(admin("POST", f"/api/firms/{company}/members", {
+        "email": who["email"]})[2])["invitation"]} for who in people]
+
+    def enter(who):
+        return Client(port)("POST", "/api/login", who)[0]
+    assert enter({**other, "invitation": new["invitation"]}) == 403
+    assert [enter(new), enter(new)] == [200, 403]
+    assert owner.execute("SELECT role FROM memberships ORDER BY role").fetchall() == [("admin",), ("member",)]
+    owner.execute("UPDATE invitations SET expires = expires - interval '1 day'")
+    assert enter(other) == 403
+
+
 def test_an_editor_sets_the_bid_status_a_viewer_reads_it_and_another_firm_does_neither(site, owner, google, tmp_path):
     port, data = site
     a, b = firm(owner), firm(owner)

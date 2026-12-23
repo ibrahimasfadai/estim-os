@@ -6,7 +6,7 @@
 import { expect, test } from 'bun:test'
 import { renderToString } from 'react-dom/server'
 import { MemoryRouter, type InitialEntry } from 'react-router'
-import { invented } from '../invented'
+import { invented, withCounts } from '../invented'
 import { computeCalc } from '../../lib/calc'
 import { emptyProj } from '../../state/store'
 import type { ProjectBundle, Ref } from '../../types/bundle'
@@ -132,4 +132,16 @@ test('an Excel file is a list, not pages, in its row, the file select and the to
   expect(html).toContain('>7 filer · 65 sidor + 2 listor<')
   expect(docRow(html, 'obj')).not.toContain('sida')
   expect(html).toContain(`>${doc('obj').name} · lista</option>`)
+})
+
+test("a sheet that a post's things are counted on gave the post, and opened from its chip has a dark ring around each and a light one for another post's", () => {
+  const b = withCounts({ 6.1: { taken: true, labels: { L2: { 'e301:1': 1 } } }, 6.3: { taken: true, labels: { L1: { 'e301:1': 2 } } } })
+  const at = (sel: string | null, hit?: Ref) => draw(<Underlag />, b, { pathname: '/p/kv-tallen/underlag', search: '?doc=e301&page=1', state: { hit } }, { sel }).replaceAll('<!-- -->', '')
+  const boxes = (html: string) => [...html.matchAll(/data-box="1" data-focus="(true|false)"( data-mark="true")?/g)].map((m) => (m[2] ? 'ring ' : 'box ') + (m[1] === 'true' ? 'dark' : 'light'))
+  const linked = at('p:6.3', { d: 'e301', p: 1 })
+  expect(boxes(linked)).toEqual(['ring light', 'ring dark', 'ring dark'])
+  expect(linked).toContain('Den här sidan: Gav poster · 2 poster')
+  // without a post picked the sheet is not covered in rings, and a link to a quote on it shows the quote
+  expect(boxes(at(null))).toEqual([])
+  expect(boxes(at('p:6.3', { d: 'e301', p: 1, q: 'L1', r: [[1, 1, 1, 1]] }))).toEqual(['box dark'])
 })

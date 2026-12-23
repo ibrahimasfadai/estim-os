@@ -17,6 +17,7 @@ import { useReadings } from '../../app/readings'
 import { reviewCalc } from '../../lib/calc'
 import { emptyProj } from '../../state/store'
 import { ProjectContext, type ProjectCtx } from '../context'
+import { withCounts } from '../invented'
 import Anbud from './Anbud'
 import Fragor, { asksOf, frLists } from './Fragor'
 import Inkop from './Inkop'
@@ -100,6 +101,17 @@ describe('a finished private reading', () => {
     const withRegister = { ...b, tables: [...b.tables, register] }
     expect(show(Mangder, withRegister, answer(withRegister, {}, 0))).not.toContain('Mått utan kalkylpost')
     expect(show(Mangder, withRegister, null, 'all')).toContain('Mått utan kalkylpost')
+  })
+
+  test('Mängdunderlag lists what the drawings print beside each post, and how many of each label once a post is opened', () => {
+    const b = withCounts({ 6.1: { taken: true, labels: { L2: { 'e301:1': 35 } } }, 6.3: { taken: true, labels: { A10t: { 'e301:1': 5 }, A7t: { 'e301:1': 59, 'el:2': 7 } } } })
+    const read = (sel: string | null) => [...show(Mangder, b, answer(b, {}, 0), 'quantity', sel).split('data-testid="ma-drawn"')[1].split('</section>')[0].matchAll(/>([^<>]+)</g)].map((m) => m[1])
+    const rows = ['6.1', 'Armatur vid entré', '35', '35', '6.3', 'Armatur i trapphus', '60', '71']
+    expect(read(null)).toEqual(['Räknat ur ritning', '2 poster', 'Vad', 'Antal', 'Ritningen visar', ...rows])
+    expect(read('p:6.3').slice(5)).toEqual([...rows, 'A7t', '66', 'A10t', '5'])
+    expect(show(Mangder, b, answer(b, {}, 0)).split('Räknat ur ritning').length).toEqual(2) // not among the reading's own tables too
+    const alone = { ...b, tables: b.tables.slice(-1) }
+    expect(show(Mangder, alone, answer(alone, {}, 0))).not.toContain('Inga mängder')
   })
 
   test('Anbud has no prices and none can be set, so it says so and offers nothing to press', () => {

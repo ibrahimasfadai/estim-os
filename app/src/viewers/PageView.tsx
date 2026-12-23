@@ -5,7 +5,7 @@ import type { Doc, ProjectId, Rect } from '../types/bundle'
 import { api, asset, privateSession } from '../projects'
 import { SafeImg } from './SafeImg'
 
-/** mark: a ring around a label that code counted for the selected line. */
+/** mark: a ring around a thing that code counted on a drawing. */
 export interface ViewBox { rect: Rect; tag?: string; focus: boolean; label: string; onClick?: () => void; mark?: boolean }
 
 interface SheetProps {
@@ -141,6 +141,9 @@ export function stacked(boxes: ViewBox[]): ViewBox[] {
   return out.sort((a, z) => Number(a.focus) - Number(z.focus))
 }
 
+/** A ring for each counted thing. */
+export const rings = (at: Rect[], focus: boolean): ViewBox[] => at.map((rect, i) => ({ rect, focus, mark: true, label: `${i + 1} av ${at.length}` }))
+
 const sameRect = (a: Rect, b: Rect) => a.every((v, i) => Math.abs(v - b[i]) < 0.05)
 
 function overlap(a: Rect, b: Rect) {
@@ -153,7 +156,8 @@ function Box({ bx, pulse }: { bx: ViewBox; pulse: boolean }) {
   const [x, y, w, h] = bx.rect
   const style: React.CSSProperties = {
     position: 'absolute', left: `${x}%`, top: `${y}%`, width: `${w}%`, height: `${h}%`, borderRadius: bx.mark ? '50%' : 3, padding: 0, border: 0,
-    background: bx.focus ? 'var(--box-f)' : 'var(--box)',
+    // a ring is open, so the thing in it can be read
+    background: bx.mark ? 'transparent' : bx.focus ? 'var(--box-f)' : 'var(--box)',
     outline: bx.focus ? '2px solid var(--box-fbd)' : '1px solid var(--box-bd)',
     zIndex: bx.focus ? 2 : 1,
     animation: bx.focus && pulse ? 'kpPulse 1.1s ease-in-out infinite' : undefined,

@@ -4,7 +4,9 @@ import { MAIN } from './parts/an-ui'
 import { MaTable } from './parts/ma-table'
 import { MaTypes, typeCounts } from './parts/ma-types'
 import { MaQty, MaRecon, countFlags } from './parts/ma-qty'
+import { MaDrawn } from './parts/ma-drawn'
 import { roomTable } from './parts/mo-rooms'
+import { DRAWN } from '../../lib/drawn'
 
 export default function Mangder() {
   const { b, review } = useProject()
@@ -12,11 +14,12 @@ export default function Mangder() {
   const rum = roomTable(b.tables)
   const recon = rum ? countFlags(b.flags) : []
   // a private reading leaves out the pipeline's register of measures without a post (closing.py), which the reference
-  // design does not have and whose column only says to check them
-  const tables = b.tables.filter((t) => t !== rum && !(review && t.id.startsWith('observations')))
-  const empty = tables.length === 0 && !rum
+  // design does not have and whose column only says to check them. MaDrawn shows the drawings' counts
+  const tables = b.tables.filter((t) => t !== rum && t.id !== DRAWN && !(review && t.id.startsWith('observations')))
+  const empty = tables.length === 0 && !rum && !b.tables.some((t) => t.id === DRAWN)
   return (
     <div style={MAIN}>
+      <MaDrawn />
       {rum && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16, marginBottom: 16 }}>
           <MaQty t={rum} />

@@ -5,7 +5,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed
 from contextlib import nullcontext
 from itertools import batched, count, islice
 
-from pipeline import closing, decisions, evidence, load, measurements, preview, routing, step_events, workbook
+from pipeline import closing, decisions, drawings, evidence, load, measurements, preview, routing, step_events, workbook
 from pipeline.check import PRICED, workbook_boxes
 from pipeline.intake import quality_labels, whole_cells
 from pipeline.operations import Operations, Pending, Split, citations, masked, part, planner_refs, require, split_record
@@ -244,7 +244,7 @@ def check_frame(frame: dict, rows: list, every: frozenset[Page]) -> None:
     require(all(item["why"].strip() for item in frame["aside"]), "missing disposition")
     require(assigned or not any(row["cat"] in PRICED and row["id"] not in aside for row in rows),
             "outline omitted all priced requirements")
-    require("counts" not in ids(frame["tables"]), "reserved table ID")
+    require(ids(frame["tables"]).isdisjoint(("counts", drawings.TABLE)), "reserved table ID")
     for table in frame["tables"]:
         keys = ids(table["cols"], "k")
         ids(table["rows"])

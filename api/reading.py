@@ -288,10 +288,12 @@ def _text(s) -> bool:
     return isinstance(s, str) and bool(s.strip())
 
 
-def _citation(ref: dict, docs: set[str]) -> bool:
+def _citation(ref: dict, docs: set[str], sheet: bool = False) -> bool:
+    """A quote with its lines. With sheet, also a whole page that things were counted on, which has neither."""
     return (set(ref) == {"d", "name", "p", "line", "endLine", "q", "ar", "ocr", "boxes"}
-            and ref["d"] in docs and _text(ref["name"]) and _text(ref["q"])
-            and all(type(ref[k]) is int and ref[k] > 0 for k in ("p", "line", "endLine"))
+            and ref["d"] in docs and _text(ref["name"]) and type(ref["p"]) is int and ref["p"] > 0
+            and ((sheet and [ref["q"], ref["line"], ref["endLine"]] == ["", 0, 0])
+                 or (_text(ref["q"]) and all(type(ref[k]) is int and ref[k] > 0 for k in ("line", "endLine"))))
             and ref["line"] <= ref["endLine"] and isinstance(ref["ocr"], bool)
             and _number(ref["ar"]) and ref["ar"] > 0 and isinstance(ref["boxes"], list) and bool(ref["boxes"])
             and all(isinstance(b, list) and len(b) == 4 and all(map(_number, b)) for b in ref["boxes"]))
@@ -364,7 +366,7 @@ def final_sources(run: Path, bundle: dict, report: dict, saved: set[str]) -> tup
         data = json.loads(raw)
         docs = {d["id"] for d in bundle["docs"] if d["id"].isalnum()}
         if (data["bundle"] != hashlib.sha256((run / "bundle.json").read_bytes()).hexdigest()
-                or not all(_citation(r, docs) for r in data["refs"])):
+                or not all(_citation(r, docs, sheet=True) for r in data["refs"])):
             raise ValueError("invalid result sources")
         names = {f"{r['d']}-{r['p']}.webp" for r in data["refs"]}
         if names != data["pages"].keys():

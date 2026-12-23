@@ -289,6 +289,31 @@ def test_delivery(submitted, owner, environment, site, google, cluster, tmp_path
     assert not list(empty.iterdir())
 
 
+def test_an_estimate_whose_second_build_differs_is_shown_and_the_log_names_the_file(submitted, owner, environment,
+                                                                                    tmp_path, monkeypatch):
+    company, _, user, url, _ = submitted
+    cloud, env = environment
+    cloud.model = answer
+    authorize(owner, company)
+    once(env)
+    tools = tmp_path / "code/tools"    # this code with a reader whose second build makes other sources
+    tools.mkdir(parents=True)
+    for folder in ("ai_gateway", "api", "pipeline"):
+        (tools.parent / folder).symlink_to(ROOT / folder)
+    (tools / ENTRY.name).write_bytes(ENTRY.read_bytes())
+    (tools / "managed_reader.py").write_text((ROOT / "tools/managed_reader.py").read_text() + """
+from pipeline import run
+made = run.rebuild
+run.rebuild = lambda folder: made(folder) | {"sources.json": b"Villkor"}
+""")
+    monkeypatch.setattr(sys.modules[__name__], "ENTRY", tools / ENTRY.name)
+    with process("consumer", env, "--once") as child:
+        out, err = child.communicate(timeout=25)
+    assert snapshot(user, url)["state"] == "completed" and status(user, url + "/review")["posts"]
+    assert (child.returncode, out) == (0, "")
+    assert err == f"reading {url.split('/')[-1]}: the second build differs: sources.json\n"
+
+
 def listed(client):
     return {p["id"]: (p["name"], p.get("upload")) for p in status(client, "/api/projects")}
 

@@ -3,6 +3,26 @@
 Reads one tender and writes one run folder. Code prepares the tender files. Gemini reads the whole tender and answers
 in bounded pieces. Code verifies every quote and gives it a position on the page. Nothing here imports `api/`.
 
+## The live reader
+
+`read_tender(tender, run, direct)` in `run.py` reads a tender folder with the reader the live site uses and leaves the
+result in the run folder `run`, whose last two names are the tender's id and the run's. `direct` is the connection to
+the model, a `Direct` from `read.py`. The function takes no setting from the environment or the current folder. The
+same call again goes on where a reading stopped and asks only for what the run folder lacks. The live site calls it in
+`tools/managed_reader.py`. To work on the reader alone, start
+
+```
+.venv/bin/python -I tools/sandbox.py "tests/tender/Kv Granen" ~/sandbox/granen/first
+.venv/bin/python -I tools/sandbox.py ~/sandbox/granen/first ~/sandbox/granen/second
+```
+
+The second line takes the intake of the first run and none of its answers, by `take_intake`. The stand-in for the model
+in `ai_gateway/fake.py` has answers to that tender alone. To ask another model, call `read_tender` with your own
+`Direct`: its `prepare` gives the answer to a request, as the gateway would.
+
+Each finished result is built a second time from the stored answers (`second_build`). The sandbox stops on a file that
+differs. The live site shows the estimate and names the file in the machine's log.
+
 ## Run a tender
 
 From the repository root:

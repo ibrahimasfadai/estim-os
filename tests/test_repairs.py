@@ -68,9 +68,8 @@ def whole(tmp, answer):
                            "usageMetadata": {"promptTokenCount": 1, "candidatesTokenCount": 1}}).encode()
 
     direct = read.Direct(lambda: pytest.fail("asked for money"), prepare, lambda *_: None, lambda: None)
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("ESTIM_DATA", str(tmp / "data"))
-        folder = run.main([str(tmp / "tender"), "hus", "--integrated", "--fast", "--quality"], direct=direct)
+    folder = tmp / "runs/hus/one"
+    run.read_tender(tmp / "tender", folder, direct)
     return SimpleNamespace(folder=folder, asked=asked, bundle=load(folder / "bundle.json"))
 
 
@@ -83,6 +82,19 @@ def reading(tmp_path_factory):
 
 def rebuilt(folder):
     return all((folder / name).read_bytes() == data for name, data in run.rebuild(folder).items())
+
+
+def test_the_second_build_names_the_file_that_differs_or_the_place_it_failed_and_no_tender_text(reading, monkeypatch):
+    assert not run.second_build(reading.folder)
+    monkeypatch.setattr(run, "file_check", lambda data: [])
+    assert run.second_build(reading.folder) == "differs: b/files.json"
+
+    def fail(*args):
+        raise KeyError("Beställaren skyltar")
+
+    monkeypatch.setattr(run, "file_check", fail)
+    kind, place = run.second_build(reading.folder).split(" at ")
+    assert kind == "failed: KeyError" and place.startswith("run.py:")
 
 
 def test_a_file_that_cannot_be_read_is_named_as_not_read_when_the_model_lists_it_too(reading):

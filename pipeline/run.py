@@ -21,6 +21,7 @@ import signal
 import sys
 import tempfile
 import time
+import traceback
 from collections.abc import Iterator
 from concurrent.futures import Executor
 from contextlib import ExitStack, contextmanager, nullcontext
@@ -30,6 +31,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from ai_gateway.serve import MANAGED  # noqa: E402
 from pipeline import Refused, data_dir, dump, event, load, preview, save, step_events, why  # noqa: E402
 from pipeline.check import build, overlaps  # noqa: E402
 from pipeline.intake import file_check, guard, intake, labels, pictures, summary, workers  # noqa: E402
@@ -50,6 +52,10 @@ from pipeline.read import (  # noqa: E402
     tender_lines,
 )
 
+# The live reader's settings, as run.json keeps them beside the tender folder's path.
+LIVE = {"model": FAST_MODEL, "thinking": "low", "mask_amounts": False,
+        "integrated": {"experiment": MANAGED, "form_limit": FAST_OUT, "extract_thinking": "low", "mask_amounts": False,
+                       "fast": True, "quality": True}}
 INVOCATION_FILES = ("lock", "events.jsonl", "log.txt", "preview.json", "attempts.jsonl", ".replaceable")
 REFRESH = ".fresh"
 COPY = ".copy.json"
@@ -59,7 +65,41 @@ def now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-def main(argv=None, *, direct: Direct | None = None) -> Path:
+def read_tender(tender: Path, run: Path, direct: Direct) -> None:
+    """Read a tender folder with the live reader. The result, its answers and its events go to the run folder run, whose
+    last two names are the tender's id and the run's. The model is asked through direct alone, and no setting of the
+    machine changes the result. The same call again goes on where a reading stopped and asks only for what run lacks.
+    Raises Stop when the reading cannot go on. One process reads: the server has memory for no more."""
+    tender, run = tender.resolve(), run.resolve()
+    with reading(run, True, signals=False), workers(1) as pool:
+        read_run(run, tender, {"tender": str(tender), **LIVE}, pool, time.time(), direct)
+
+
+def take_intake(stored: Path, run: Path) -> Path:
+    """Give the new run folder run the intake of a stored one, without its answers, and return the tender folder that
+    read_tender then takes. The tender's PDFs must be where the stored intake found them."""
+    if not (run / "intake.json").is_file():
+        for name in ("files.json", "b/manifest.json", "b/lines", "b/pages", "b/thumbs", "cuts", "intake.json"):
+            if (stored / name).is_dir():
+                shutil.copytree(stored / name, run / name, dirs_exist_ok=True)
+            elif (stored / name).is_file():
+                save(run / name, (stored / name).read_bytes())
+    return Path(load(run / "intake.json")["root"])
+
+
+def second_build(run: Path) -> str:
+    """Build a finished run's result again and say how that went: "" when every file is the same, else the files that
+    differ, or the type of the error that ended it and its line here. An error's words can quote the tender, so they
+    are left out."""
+    try:
+        differ = [name for name, data in rebuild(run).items() if (run / name).read_bytes() != data]
+    except (Exception, SystemExit) as error:
+        at = [f for f in traceback.extract_tb(error.__traceback__) if Path(f.filename).parent == Path(__file__).parent]
+        return f"failed: {type(error).__name__} at {Path(at[-1].filename).name}:{at[-1].lineno}"
+    return f"differs: {', '.join(differ)}" if differ else ""
+
+
+def main(argv=None) -> Path:
     data = data_dir()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("tender", type=Path, help="the tender folder as received")
@@ -90,8 +130,6 @@ def main(argv=None, *, direct: Direct | None = None) -> Path:
                     help="MANIFEST.json whose role 'estimate' files are answer keys the guard refuses")
     ap.add_argument("--runs", type=Path, default=data / "runs")
     a = ap.parse_args(argv)
-    if direct is not None and not (a.integrated and a.fast and a.quality):
-        ap.error("direct transport requires --integrated --fast --quality")
     if a.fast and not a.integrated:
         ap.error("--fast needs --integrated")
     a.fast = a.fast or (a.integrated and os.environ.get("ESTIM_FAST_READING") == "1")
@@ -125,8 +163,7 @@ def main(argv=None, *, direct: Direct | None = None) -> Path:
     a.thinking = a.thinking or ("medium" if a.integrated else "high")
     settings = {"tender": str(tender), "model": a.model, "thinking": a.thinking, "mask_amounts": a.mask_amounts}
     if a.integrated:
-        settings["integrated"] = {"experiment": direct.experiment if direct else EXPERIMENT,
-                                  "form_limit": a.form_limit or 65536,
+        settings["integrated"] = {"experiment": EXPERIMENT, "form_limit": a.form_limit or 65536,
                                   "extract_thinking": "low", "mask_amounts": a.mask_amounts}
         if a.fast:
             settings["integrated"]["fast"] = True
@@ -159,7 +196,7 @@ def main(argv=None, *, direct: Direct | None = None) -> Path:
             with copying(source) if source and a.integrated else nullcontext():
                 if source and a.integrated and not pending:
                     pending = reserve_copy(source, run, settings, a.only, a.fresh)
-                stack.enter_context(reading(run, a.integrated, signals=direct is None))
+                stack.enter_context(reading(run, a.integrated))
                 # Another process may have completed or reserved the destination while we waited.
                 if copy_intent(run) != pending:
                     raise SystemExit(f"refused: {run} changed. Resume with --run-id {run_id}")
@@ -169,7 +206,7 @@ def main(argv=None, *, direct: Direct | None = None) -> Path:
                 if source:
                     copy_run(source, run, pending)
             with workers() as pool:
-                return read_run(a, run, tender, settings, pool, t0, direct)
+                return read_run(run, tender, settings, pool, t0, fresh=a.fresh, only=a.only)
     except Only:
         return run
     except Stop as e:
@@ -373,41 +410,41 @@ def refresh(run: Path) -> None:
     pending.rmdir()
 
 
-def read_run(a: argparse.Namespace, run: Path, tender: Path, settings: dict, pool: Executor, t0: float,
-             direct: Direct | None = None) -> Path:
+def read_run(run: Path, tender: Path, settings: dict, pool: Executor, t0: float, direct: Direct | None = None,
+             *, fresh: bool = False, only: str | None = None) -> Path:
     """Intake, read and check, in a run whose lock this process holds, with the workers of pool. The pictures
     of PDF pages that intake leaves, or that a cut left undrawn, are handed to the workers once the model can be asked,
     and the check waits for them before it builds the result. A run that stops or fails ends once the worker
     processes have drawn what they were handed."""
+    integrated, masked = settings.get("integrated"), settings["mask_amounts"]
     if (run / "run.json").is_file():
         meta = load(run / "run.json")
         if meta["settings"] != settings:
             raise Refused("settings", f"refused: run {run.name} was made with {meta['settings']}; pass the same "
                           "flags, or omit --run-id for a new run")
     else:
-        meta = {"slug": a.slug, "run_id": run.name, "created": now(), "settings": settings, "invocations": []}
+        meta = {"slug": run.parent.name, "run_id": run.name, "created": now(), "settings": settings, "invocations": []}
         save(run / "run.json", meta)
-    if a.integrated:
+    if integrated:
         from pipeline.operations import replacement
-        if a.fresh or (run / REFRESH).exists():
+        if fresh or (run / REFRESH).exists():
             refresh(run)
         elif not (run / "intake.json").is_file():
             replacement(run, unpublish=True)
-    elif a.fresh:
+    elif fresh:
         archive_records(run, aside(run))
         shutil.rmtree(run / "intake", ignore_errors=True)
-    did_intake = a.fresh or not (run / "intake.json").is_file()
+    did_intake = fresh or not (run / "intake.json").is_file()
     if did_intake:
         with step_events(run, "intake"):
-            data = intake(tender, run, a.mask_amounts, pool, integrated=a.integrated)
-        if not direct:
-            print(summary(data), flush=True)
+            data = intake(tender, run, masked, pool, integrated=bool(integrated))
+        print(summary(data), flush=True)
     else:
         data = load(run / "intake.json")
-    reader = Reader(run, data, a.model, a.thinking, only=a.only, integrated=settings.get("integrated"))
+    reader = Reader(run, data, settings["model"], settings["thinking"], only=only, integrated=integrated)
     reader.direct = direct
     progress = None
-    if not (a.integrated or a.only or a.mask_amounts or data.get("masked") is not False
+    if not (integrated or only or masked or data.get("masked") is not False
             or (run / "bundle.json").exists()):
         progress = preview.Ordinary(run, data)
     if direct:
@@ -432,11 +469,11 @@ def read_run(a: argparse.Namespace, run: Path, tender: Path, settings: dict, poo
     except Stop as e:
         log_invocation(f"stopped: {e}")
         raise
-    if a.only:
-        log_invocation(f"only {a.only}: no such step")
-        raise SystemExit(f"--only {a.only}: this reading has no such step; its steps are "
+    if only:
+        log_invocation(f"only {only}: no such step")
+        raise SystemExit(f"--only {only}: this reading has no such step; its steps are "
                          + ", ".join(step_of(name) for name in records(run)))
-    if a.integrated and (run / "bundle.json").is_file() and any(
+    if integrated and (run / "bundle.json").is_file() and any(
             run / "calls" / name not in reader.used for name in records(run)):
         replacement(run, unpublish=True)
     reader.put_aside_unused()
@@ -451,9 +488,9 @@ def read_run(a: argparse.Namespace, run: Path, tender: Path, settings: dict, poo
     told = report(run, meta, checked)
     files.update({"report.json": told, "bundle.json": bundle})
     # Leave the committed generation visible on a no-op, including when it is pinned.
-    if not a.integrated or not all((run / name).is_file() and (run / name).read_bytes() == dump(value)
+    if not integrated or not all((run / name).is_file() and (run / name).read_bytes() == dump(value)
                                    for name, value in files.items()):
-        if a.integrated:
+        if integrated:
             replacement(run, unpublish=True)
         for path, value in files.items():
             save(run / path, value)

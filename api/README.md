@@ -125,11 +125,11 @@ a step gets 8 new tries, and the old ones keep their receipts under numbers belo
 stops the reading again at no cost until a release repairs it. A section missing before the stop stays missing. A
 reading whose requests a release changed after the stop stops again at no cost.
 
-The consumer's [reader](../tools/managed_reader.py) runs the integrated fast quality reader on a private tender
-and `runs/<tender>/<run_id>`, and sends every model call through the private gateway. The 4 MiB JSON limit applies
-to the prompt and request settings. Each attachment position refers only to the verified bytes staged for that
-call. The worker checks the input or derived file against this attempt's inventory and binds its type,
-position and content to the request fingerprint. There is no shared file lookup.
+The consumer's [reader](../tools/managed_reader.py) reads a private tender into `runs/<tender>/<run_id>` with the
+[live reader's function](../pipeline/README.md#the-live-reader), and sends every model call through the private
+gateway. The 4 MiB JSON limit applies to the prompt and request settings. Each attachment position refers only to the
+verified bytes staged for that call. The worker checks the input or derived file against this attempt's inventory and
+binds its type, position and content to the request fingerprint. There is no shared file lookup.
 
 The project list gives the job ID as `run_id`. The reading status route gives the file check as `files`, the pages
 checked so far by file name as `read`, and any failure step or section. Once a reading's files are read, `step` names
@@ -146,7 +146,11 @@ current assignment controls access.
 Each checkpoint commits cited page images and their references together. A replacement keeps all checked groups
 and reuses their original page images. While a reading runs and after it stops, no route serves its evidence or page
 images. A published result serves its cited pages through the review route. A successful end event, matching IDs
-and a byte-for-byte rebuild precede publication. The report, reader ledger and provider replies stay private.
+and the hashes its report names precede publication. The report, reader ledger and provider replies stay private.
+
+Before publication the consumer builds the result a second time from the stored answers. A second build that differs or
+fails is a fault in the reader's code, so the estimate is still published. The consumer writes one line to its standard
+error with the run ID and the files that differ, or the error's type and its line in the code, and no tender text.
 
 The reader step, semantic retry and continuation segment identify one logical request within a run. Reuse
 them with the same model, route and body to recover the stored answer. PDF cuts are kept across attempts so
